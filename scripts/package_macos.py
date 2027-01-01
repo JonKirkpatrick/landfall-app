@@ -81,7 +81,12 @@ def render_spec(config: PackageConfig, entry_path: Path, icon: Path | None = Non
     return f"""# Generated for the Bedrock Stage 5 macOS proof of concept.
 from PyInstaller.utils.hooks import collect_all
 
-datas, binaries, hiddenimports = collect_all({config.package!r})
+datas, binaries, hiddenimports = [], [], []
+for name in {(config.package, *config.collect)!r}:
+    found = collect_all(name)
+    datas += found[0]
+    binaries += found[1]
+    hiddenimports += found[2]
 
 analysis = Analysis(
     [{str(entry_path)!r}],

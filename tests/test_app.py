@@ -9,9 +9,9 @@ from zipfile import ZipFile
 
 from fastapi.testclient import TestClient
 
-from bedrock.backend.app import create_app
-from bedrock.config import Settings
-from bedrock.identity import ApplicationIdentity, load_identity
+from landfall.backend.app import create_app
+from landfall.config import Settings
+from landfall.identity import ApplicationIdentity, load_identity
 
 
 def test_health_endpoint_reports_application_identity():
@@ -25,7 +25,7 @@ def test_health_endpoint_reports_application_identity():
     )
     app = create_app(Settings(identity=identity))
 
-    with TestClient(app) as client:
+    with TestClient(app, base_url="http://127.0.0.1") as client:
         response = client.get("/api/health")
 
     assert response.status_code == 200
@@ -35,7 +35,7 @@ def test_health_endpoint_reports_application_identity():
 def test_identity_endpoint_reports_authoritative_identity():
     identity = load_identity()
 
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), base_url="http://127.0.0.1") as client:
         response = client.get("/api/identity")
 
     assert response.status_code == 200
@@ -47,25 +47,25 @@ def test_identity_endpoint_reports_authoritative_identity():
 
 
 def test_root_serves_frontend_entry_point():
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), base_url="http://127.0.0.1") as client:
         response = client.get("/")
 
     assert response.status_code == 200
-    assert "Your desktop application starts here." in response.text
+    assert "Draw a region" in response.text
 
 
 def test_frontend_assets_are_served():
-    with TestClient(create_app()) as client:
+    with TestClient(create_app(), base_url="http://127.0.0.1") as client:
         response = client.get("/assets/app.js")
 
     assert response.status_code == 200
-    assert "getIdentity" in response.text
+    assert "toScreen" in response.text
 
 
 def test_application_resources_work_without_repository_layout(tmp_path, monkeypatch):
     repository = Path(__file__).resolve().parents[1]
-    package_root = tmp_path / "isolated" / "bedrock"
-    shutil.copytree(repository / "src" / "bedrock", package_root)
+    package_root = tmp_path / "isolated" / "landfall"
+    shutil.copytree(repository / "src" / "landfall", package_root)
     environment = os.environ.copy()
     environment["PYTHONPATH"] = str(package_root.parent)
     monkeypatch.chdir(tmp_path)
@@ -78,11 +78,11 @@ def test_application_resources_work_without_repository_layout(tmp_path, monkeypa
                 """\
                 import json
                 from fastapi.testclient import TestClient
-                from bedrock.backend.app import create_app
-                from bedrock.identity import load_identity
+                from landfall.backend.app import create_app
+                from landfall.identity import load_identity
 
                 identity = load_identity()
-                with TestClient(create_app()) as client:
+                with TestClient(create_app(), base_url="http://127.0.0.1") as client:
                     health = client.get('/api/health')
                     frontend = client.get('/')
                 print(json.dumps({
@@ -102,14 +102,14 @@ def test_application_resources_work_without_repository_layout(tmp_path, monkeypa
 
     assert result.returncode == 0, result.stderr
     output = json.loads(result.stdout)
-    assert output["identity"] == "bedrock-example"
-    assert output["health"] == {"status": "ok", "application": "bedrock-example"}
-    assert "Your desktop application starts here." in output["frontend"]
+    assert output["identity"] == "landfall"
+    assert output["health"] == {"status": "ok", "application": "landfall"}
+    assert "Draw a region" in output["frontend"]
 
 
 def test_zip_backed_app_owns_frontend_resources_for_lifespan(tmp_path):
     repository = Path(__file__).resolve().parents[1]
-    package_root = repository / "src" / "bedrock"
+    package_root = repository / "src" / "landfall"
     archive_path = tmp_path / "application.zip"
     temporary_root = tmp_path / "temporary"
     temporary_root.mkdir()
@@ -117,7 +117,7 @@ def test_zip_backed_app_owns_frontend_resources_for_lifespan(tmp_path):
     with ZipFile(archive_path, "w") as archive:
         for path in package_root.rglob("*"):
             if path.is_file() and "__pycache__" not in path.parts:
-                archive.write(path, Path("bedrock") / path.relative_to(package_root))
+                archive.write(path, Path("landfall") / path.relative_to(package_root))
 
     environment = os.environ.copy()
     environment["PYTHONPATH"] = os.pathsep.join(
@@ -133,14 +133,14 @@ def test_zip_backed_app_owns_frontend_resources_for_lifespan(tmp_path):
                 import json
                 from pathlib import Path
                 from fastapi.testclient import TestClient
-                from bedrock.backend.app import app, create_app
+                from landfall.backend.app import app, create_app
 
                 temporary_root = Path(__import__('os').environ['TMPDIR'])
-                module_import_path = __import__('bedrock.backend.app', fromlist=['app']).__file__
+                module_import_path = __import__('landfall.backend.app', fromlist=['app']).__file__
                 unused_app = create_app()
                 after_construction = [path.name for path in temporary_root.iterdir()]
 
-                with TestClient(app) as client:
+                with TestClient(app, base_url="http://127.0.0.1") as client:
                     materialized = [path for path in temporary_root.iterdir()]
                     if len(materialized) != 1:
                         raise AssertionError(f'unexpected materialized resources: {materialized}')
@@ -172,8 +172,8 @@ def test_zip_backed_app_owns_frontend_resources_for_lifespan(tmp_path):
     output = json.loads(result.stdout)
     assert ".zip/" in output["module_import_path"]
     assert output["after_construction"] == []
-    assert "Your desktop application starts here." in output["index"]
-    assert "getIdentity" in output["asset"]
+    assert "Draw a region" in output["index"]
+    assert "toScreen" in output["asset"]
     assert output["available_while_serving"] is True
     assert output["after_shutdown"] == []
     assert output["unused_app_type"] == "FastAPI"

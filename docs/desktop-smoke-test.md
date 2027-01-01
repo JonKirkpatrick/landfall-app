@@ -1,6 +1,6 @@
 # Desktop Integration Smoke Test
 
-This checklist validates Bedrock's native desktop runtime on Linux and macOS after changes to the launcher, PyWebView integration, or packaging.
+This checklist validates Landfall's native desktop runtime on Linux and macOS after changes to the launcher, PyWebView integration, or packaging.
 
 These checks complement the automated suite. The automated tests do not create a native window and cannot establish that the selected GUI backend handles window destruction from the monitor callback thread correctly.
 
@@ -21,14 +21,14 @@ A passing suite is a prerequisite, not a substitute for the checks below.
 Launch the desktop application:
 
 ~~~bash
-bedrock
+landfall
 ~~~
 
 Verify:
 
 - A native desktop window opens without a traceback or unexpected startup delay.
-- The starter frontend renders completely.
-- The frontend can reach the local API; the starter interface should display the health-request result.
+- The map of the world renders completely.
+- The frontend can reach the local API; it lists the regions that are built.
 - The window is usable and can be resized normally.
 - No browser window is opened as a substitute for the native desktop window.
 
@@ -43,7 +43,7 @@ Verify:
 - The application can be launched again immediately.
 - A second launch does not report an address-in-use error or leave an orphaned process.
 
-Inspect the application log under the per-user log directory reported by Bedrock's AppPaths. Confirm there are no unexpected exceptions during ordinary shutdown.
+Inspect the application log under the per-user log directory that `landfall --show-paths` lists. Confirm there are no unexpected exceptions during ordinary shutdown.
 
 ## 4. Repeatability
 

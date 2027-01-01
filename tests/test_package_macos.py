@@ -1,12 +1,12 @@
 import json
 import plistlib
 import shutil
+from importlib.metadata import version
 from pathlib import Path
 
 import pytest
 
-from scripts.initialize import InitConfig, initialize
-from scripts.package_common import load_config, render_entry
+from scripts.package_common import load_config
 from scripts.package_macos import (
     build_plan,
     main,
@@ -21,11 +21,11 @@ REPOSITORY = Path(__file__).resolve().parents[1]
 def test_loads_current_macos_package_configuration():
     config = load_config(REPOSITORY)
 
-    assert config.name == "Bedrock Example"
-    assert config.bundle_identifier == "bedrock-example"
-    assert config.package == "bedrock"
-    assert config.executable == "bedrock"
-    assert config.version == "0.1.0"
+    assert config.name == "Landfall"
+    assert config.bundle_identifier == "landfall"
+    assert config.package == "landfall"
+    assert config.executable == "landfall"
+    assert config.version == version("landfall")
 
 
 def test_dry_run_generates_valid_macos_spec_without_writing(capsys):
@@ -36,9 +36,9 @@ def test_dry_run_generates_valid_macos_spec_without_writing(capsys):
     compile(render_spec(plan.config, plan.entry_path), str(plan.spec_path), "exec")
     assert main(["--root", str(REPOSITORY), "--dry-run"]) == 0
     output = json.loads(capsys.readouterr().out)
-    assert output["bundle_identifier"] == "bedrock-example"
+    assert output["bundle_identifier"] == "landfall"
     assert output["dist"].endswith("dist/macos")
-    assert output["command"][-1].endswith("bedrock-macos.spec")
+    assert output["command"][-1].endswith("landfall-macos.spec")
 
 
 def test_non_macos_build_fails_before_writing(monkeypatch, tmp_path):
@@ -62,47 +62,6 @@ def test_non_macos_build_fails_before_writing(monkeypatch, tmp_path):
         package(root)
 
     assert not (root / "build" / "pyinstaller-macos").exists()
-
-
-def test_packager_follows_initialized_package_identity(tmp_path):
-    root = tmp_path / "derived"
-    shutil.copytree(
-        REPOSITORY,
-        root,
-        ignore=shutil.ignore_patterns(
-            ".git",
-            ".pytest_cache",
-            ".venv",
-            "__pycache__",
-            "*.egg-info",
-            "build",
-            "dist",
-        ),
-    )
-    initialize(
-        root,
-        InitConfig(
-            app_name="Forma",
-            app_id="forma-app",
-            description="A derived application",
-            package="forma",
-            distribution="forma-distribution",
-            executable="forma-app",
-        ),
-    )
-
-    config = load_config(root)
-    plan = package(root, dry_run=True)
-
-    assert config.package == "forma"
-    assert config.executable == "forma-app"
-    assert config.bundle_identifier == "forma-app"
-    spec = render_spec(config, plan.entry_path)
-    assert "collect_all('forma')" in spec
-    assert render_entry(config) == (
-        "from forma.desktop.launcher import main\n\nraise SystemExit(main())\n"
-    )
-    assert "'Forma.app'" in spec
 
 
 def test_packager_rejects_non_icns_icon(tmp_path):

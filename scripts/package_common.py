@@ -20,6 +20,7 @@ class PackageConfig:
     executable: str
     version: str
     source_directory: Path
+    collect: tuple[str, ...] = ()
 
 
 def load_config(root: Path = ROOT) -> PackageConfig:
@@ -64,6 +65,13 @@ def load_config(root: Path = ROOT) -> PackageConfig:
     if Path(application["name"]).name != application["name"]:
         raise ValueError("Application name must not contain path separators")
 
+    # What PyInstaller doesn't find by itself: packages to take along whole
+    collect = (
+        project_data.get("tool", {}).get("bedrock", {}).get("packaging", {}).get("collect", [])
+    )
+    if not isinstance(collect, list) or not all(isinstance(name, str) for name in collect):
+        raise ValueError("tool.bedrock.packaging.collect must be a list of package names")
+
     return PackageConfig(
         root=root,
         name=application["name"],
@@ -73,6 +81,7 @@ def load_config(root: Path = ROOT) -> PackageConfig:
         executable=executable,
         version=version,
         source_directory=root / "src",
+        collect=tuple(collect),
     )
 
 

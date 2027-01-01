@@ -5,10 +5,10 @@ from urllib.request import urlopen
 
 import pytest
 
-from bedrock.config import Settings
-from bedrock.desktop import launcher
-from bedrock.desktop.launcher import LocalServer, ServerState
-from bedrock.identity import ApplicationIdentity
+from landfall.config import Settings
+from landfall.desktop import launcher
+from landfall.desktop.launcher import LocalServer, ServerState
+from landfall.identity import ApplicationIdentity
 
 
 def test_local_server_starts_serves_health_and_stops():

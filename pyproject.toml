@@ -1,16 +1,25 @@
 [build-system]
-requires = ["setuptools>=69"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "bedrock-desktop-app"
-version = "0.1.0"
-description = "A desktop application built from the Bedrock template"
+name = "landfall"
+version = "0.2.0"
+description = "Turns open map data into regions for Initial Conditions"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.11"
 dependencies = [
+    "certifi",
     "fastapi>=0.115,<1",
+    "numpy",
+    "osmium>=4",
+    "pillow",
     "platformdirs>=4,<5",
     "pywebview>=5,<7",
+    "rasterio",
+    "scipy",
     "uvicorn[standard]>=0.30,<1",
 ]
 
@@ -27,7 +36,7 @@ packaging = [
 ]
 
 [project.scripts]
-bedrock = "bedrock.desktop.launcher:main"
+landfall = "landfall.desktop.launcher:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -45,3 +54,9 @@ addopts = "-ra"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+# As they came from the first Landfall, so that the two can be compared
+extend-exclude = ["src/landfall/terrain", "tests/terrain", "tools"]
+
+[tool.bedrock.packaging]
+# Packages that PyInstaller has to take along whole
+collect = ["attr", "osmium", "rasterio"]

@@ -1,0 +1,13 @@
+# Trinity, Newfoundland: four tiles, to try things out with.
+
+name = "Trinity"
+title = "Trinity"
+
+[frame]
+north = 48.385000
+west = -53.385000
+scale_latitude = 48.370000
+
+[tiles]
+rows = [0, 1]
+cols = [0, 1]

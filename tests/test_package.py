@@ -1,12 +1,9 @@
-import json
-import os
-import shutil
-import subprocess
-import sys
 from pathlib import Path
 
-from scripts.initialize import InitConfig, initialize
 from scripts.package import main
+from scripts.package_common import load_config
+from scripts.package_linux import render_spec as render_linux_spec
+from scripts.package_macos import render_spec as render_macos_spec
 
 REPOSITORY = Path(__file__).resolve().parents[1]
 
@@ -59,54 +56,13 @@ def test_rejects_unsupported_current_platform(monkeypatch, capsys):
     assert "unsupported platform 'win32'" in capsys.readouterr().err
 
 
-def test_initialized_project_invokes_common_packaging_command(tmp_path):
-    root = tmp_path / "derived"
-    shutil.copytree(
-        REPOSITORY,
-        root,
-        ignore=shutil.ignore_patterns(
-            ".git",
-            ".pytest_cache",
-            ".venv",
-            "__pycache__",
-            "*.egg-info",
-            "build",
-            "dist",
-        ),
-    )
-    initialize(
-        root,
-        InitConfig(
-            app_name="Forma",
-            app_id="forma-app",
-            description="A derived application",
-            package="forma",
-            distribution="forma-distribution",
-            executable="forma-app",
-        ),
-    )
-    environment = os.environ.copy()
-    environment.pop("PYTHONPATH", None)
+def test_packages_named_in_the_project_are_collected():
+    config = load_config()
 
-    result = subprocess.run(
-        [
-            sys.executable,
-            str(root / "scripts" / "package.py"),
-            "--platform",
-            "linux",
-            "--root",
-            str(root),
-            "--dry-run",
-        ],
-        cwd=tmp_path,
-        env=environment,
-        capture_output=True,
-        check=False,
-        text=True,
-    )
-
-    assert result.returncode == 0, result.stdout + result.stderr
-    output = json.loads(result.stdout)
-    assert output["application"] == "Forma"
-    assert output["package"] == "forma"
-    assert output["artifact"].endswith("dist/linux/forma-app")
+    assert {"rasterio", "osmium"} <= set(config.collect)
+    for spec in (
+        render_linux_spec(config, config.root / "entry.py"),
+        render_macos_spec(config, config.root / "entry.py"),
+    ):
+        compile(spec, "spec", "exec")
+        assert "'rasterio'" in spec

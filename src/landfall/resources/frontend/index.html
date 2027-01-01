@@ -1,0 +1,49 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Landfall</title>
+<link rel="stylesheet" href="/assets/styles.css">
+<script type="module" src="/assets/app.js"></script>
+</head>
+<body>
+<main id="map">
+  <canvas id="canvas" aria-label="Map of the world"></canvas>
+  <div id="zoom"><button id="in" aria-label="Zoom in">+</button><button id="out" aria-label="Zoom out">−</button></div>
+  <div id="where" hidden></div>
+</main>
+<aside>
+  <h1>Landfall</h1>
+  <input id="search" type="search" placeholder="Go to a town" aria-label="Go to a town" autocomplete="off">
+  <ul id="found" hidden></ul>
+
+  <h2>New region</h2>
+  <button id="choose" aria-pressed="false">Draw a region</button>
+  <p id="hint" class="soft">Press this and drag on the map, or drag with Shift held.</p>
+  <form id="form" hidden>
+    <label>Name <input id="name" maxlength="60" required autocomplete="off"></label>
+    <div class="pair">
+      <label>Tiles across <input id="cols" type="number" min="1" required></label>
+      <label>Tiles down <input id="rows" type="number" min="1" required></label>
+    </div>
+    <p id="size" class="soft"></p>
+    <ul id="needs"></ul>
+    <p><button class="main" id="build">Build this region</button></p>
+  </form>
+
+  <section id="work" hidden aria-live="polite">
+    <h2 id="workname"></h2>
+    <ul id="log"></ul>
+    <progress id="progress" hidden></progress>
+    <p id="error"></p>
+  </section>
+
+  <h2>Regions</h2>
+  <ul id="regions"></ul>
+  <p><button id="again" hidden></button> <button id="reveal" hidden>Show its file</button></p>
+  <p class="soft">Put the file into the folder <code>bin/locations</code> of Initial Conditions, and New Game lists it.</p>
+  <footer>Map: Natural Earth. Height: Copernicus WorldDEM-30 © DLR e.V. 2010-2014 and © Airbus Defence and Space GmbH 2014-2018, provided under COPERNICUS by the European Union and ESA. Roads: © OpenStreetMap contributors.</footer>
+</aside>
+</body>
+</html>

@@ -1,0 +1,11 @@
+# Authoritative application identity. Updated only by initialization or rebranding.
+
+[application]
+name = "Landfall"
+id = "landfall"
+description = "Turns open map data into regions for Initial Conditions"
+
+[python]
+package = "landfall"
+distribution = "landfall"
+executable = "landfall"

@@ -1,5 +1,5 @@
 {
-  "name": "Bedrock development",
+  "name": "Landfall development",
   "build": {
     "dockerfile": "Dockerfile"
   },

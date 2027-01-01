@@ -1,0 +1,23 @@
+# The south of Vancouver Island: Victoria, the Saanich Peninsula, Sooke and the nearest of the Gulf Islands.
+# Most of the land of the Capital Regional District. Its forests go on to the west, as far as Port Renfrew.
+
+name = "Victoria"
+
+# Where tile 0, 0 has its north-west corner, and the latitude at which a degree is measured
+[frame]
+north = 48.77
+west = -123.76
+scale_latitude = 48.53
+
+# The first and last tile, counted from there to the south and to the east. Each is 1024 m wide.
+[tiles]
+rows = [0, 51]
+cols = [0, 37]
+
+[roads]
+width_scale = 1.0     # 1 draws roads as wide as they are
+
+[land]
+lakes_and_rivers = true
+remove_buildings = true
+landmarks = []          # More buildings to level the ground for, by their name in OpenStreetMap

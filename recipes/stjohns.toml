@@ -1,0 +1,26 @@
+# St. John's, Newfoundland: the land the game started with.
+
+name = "StJohns"
+title = "St. John's"
+
+# Where tile 0, 0 has its north-west corner, and the latitude at which a degree of longitude is
+# measured. These are the numbers the first tiles were made with. Props and bridges in the game are
+# placed on them, so changing them moves the land away from under those.
+[frame]
+north = 48.00013888888889
+west = -53.00013888888889
+scale_latitude = 47.50013888888889
+globe = "round"
+
+# The first and last tile, counted from there to the south and to the east. Each is 1024 m wide.
+[tiles]
+rows = [40, 60]
+cols = [10, 30]
+
+[roads]
+width_scale = 1.0     # 1 draws roads as wide as they are
+
+[land]
+lakes_and_rivers = true
+remove_buildings = true
+landmarks = ["Confederation Building (West Block)"]
