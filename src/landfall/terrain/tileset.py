@@ -38,7 +38,7 @@ def path_of(out, name):
     return Path(out) / (name + regionfile.SUFFIX)
 
 
-def write(recipe, channels, out, ribbons=(), picture=None, progress=nothing):
+def write(recipe, channels, out, ribbons=(), picture=None, progress=nothing, landmarks=()):
     """Writes the whole region or nothing, and leaves nothing else behind.
 
     `picture` is red, green and blue for every pixel, from above."""
@@ -97,6 +97,8 @@ def write(recipe, channels, out, ribbons=(), picture=None, progress=nothing):
         region.add("INFO", json.dumps(info, indent=2, ensure_ascii=False).encode())
         if ribbons:
             region.add("RIBN", json.dumps({"ribbons": ribbons}, separators=(",", ":")).encode())
+        if landmarks:
+            region.add("LMRK", json.dumps({"landmarks": landmarks}, ensure_ascii=False, separators=(",", ":")).encode())
         if picture is not None:
             height, width, _ = picture.shape
             region.add("PICT", struct.pack("<HH", width, height) + picture.astype(np.uint8).tobytes())
@@ -136,9 +138,10 @@ class Tileset:
         if self.region:
             self.land = json.loads(self.region.read("INFO"))["land"]
             self.ribbons = json.loads(self.region.read("RIBN") or "{}").get("ribbons", [])
+            self.landmarks = json.loads(self.region.read("LMRK") or "{}").get("landmarks", [])
         else:
             self.land = json.loads(path.read_text(encoding="utf-8"))
-            self.ribbons = self.land.get("ribbons", [])
+            self.ribbons, self.landmarks = self.land.get("ribbons", []), []
         self.channels = self.land["channels"]
 
     def tile(self, channel, row, col):

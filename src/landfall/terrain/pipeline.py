@@ -4,7 +4,7 @@ import time
 
 import numpy as np
 
-from . import buildings, cover, features, heights, preview, ribbons, roads, sources, tileset, water
+from . import buildings, cover, features, heights, landmarks, preview, ribbons, roads, sources, tileset, water
 from .progress import Steps, clock, nothing
 from .recipe import RESOLUTION, SEA, TEXEL
 
@@ -14,7 +14,8 @@ MARGIN = 12.0  # Metres from the edge of the region where roads end
 def fetch(recipe, cache, say=print, progress=nothing):
     """Downloads what is not in the cache yet. Returns the degrees that are sea, and the files with the rest."""
     return (sources.fetch_heights(recipe, cache, say, progress), sources.fetch_osm(recipe, cache, say, progress),
-            sources.fetch_depths(recipe, cache, say, progress), sources.fetch_cover(recipe, cache, say, progress))
+            sources.fetch_depths(recipe, cache, say, progress), sources.fetch_cover(recipe, cache, say, progress),
+            sources.fetch_osm(recipe, cache, say, progress, landmarks.WANTED, "landmarks-", "landmarks"))
 
 
 def shape_land(recipe, land, ocean, known, found, ways=(), say=print, planes=False, progress=nothing):
@@ -73,7 +74,7 @@ def build(recipe, cache, out, say=print, progress=nothing):
     say = steps = Steps(say)
     say(f"{recipe.name}: {recipe.shape[1] // RESOLUTION} by {recipe.shape[0] // RESOLUTION} tiles")
     steps.begin("downloads")
-    sea, osm, depths, covers = fetch(recipe, cache, say, progress)
+    sea, osm, depths, covers, known = fetch(recipe, cache, say, progress)
     steps.begin("land", "Putting the land together")
     land = heights.build(recipe, cache / "dem", sea)
     ocean = heights.ocean(recipe, cache / "dem", land, sea)
@@ -83,6 +84,8 @@ def build(recipe, cache, out, say=print, progress=nothing):
     ways = ribbons.soften(found, water.at(land), progress)
     steps.begin("land", "Reading buildings, lakes and rivers")
     built = features.read(recipe, osm)
+    listed_landmarks = landmarks.read(recipe, known, built.buildings, osm)
+    say(f"Found {len(listed_landmarks):,} landmarks")
     land, surface, on_ground, bridges = shape_land(recipe, land, ocean, lambda: water.coarse_depths(recipe, depths), built, ways, steps, planes=True, progress=progress)
     say("Joining the roads, and fitting the ground to them")
     lines = ribbons.join(on_ground + bridges)
@@ -101,7 +104,7 @@ def build(recipe, cache, out, say=print, progress=nothing):
     steps.begin("picture", "Drawing a picture of it")
     picture = preview.small(channels)
     steps.begin("packing", "Packing the tiles")
-    file = tileset.write(recipe, channels, out, listed, picture, progress)
+    file = tileset.write(recipe, channels, out, listed, picture, progress, listed_landmarks)
     say(f"Minutes it took: {steps.summary()}")
     say(f"Written to {file} after {clock(time.monotonic() - steps.start)}")
     return file
@@ -114,4 +117,4 @@ def convert(recipe, tiles, out):
     if old.land["name"] != recipe.name or [old.land["tileBoundsUpperLeft"], old.land["tileBoundsLowerRight"]] != corners:
         raise ValueError(f"{tiles} was not made from the recipe of {recipe.name}")
     channels = {channel: tileset.read(old, channel)[0] for channel in old.channels}
-    return tileset.write(recipe, channels, out, old.ribbons, preview.small(channels))
+    return tileset.write(recipe, channels, out, old.ribbons, preview.small(channels), landmarks=old.landmarks)
