@@ -9,7 +9,8 @@ from rasterio.vrt import WarpedVRT
 from scipy.ndimage import (distance_transform_edt, find_objects, gaussian_filter, label, map_coordinates, maximum_filter,
                            minimum_filter)
 
-from . import features
+from . import features, strips
+from .progress import counted, nothing
 from .recipe import SEA, TEXEL
 
 NONE = -1000.0     # The height of the water where there is none
@@ -59,32 +60,53 @@ def coarse_depths(recipe, path):
             return flat.read()
 
 
-def beach(land, wet):
+def beach(land, wet, progress=nothing):
     """Lets low land run out into the sea. Copernicus has the sea at 0 and what is beside it a step higher."""
     if not wet.any() or wet.all():
         return land
-    away = (distance_transform_edt(~wet) - 0.5) * TEXEL
-    rise = SEA + DRY + away * (BEACH + BEACH_BEND * away)
     near = 2 * round(24.0 / TEXEL) + 1
-    share = np.clip((HIGH - maximum_filter(land, near)) / (HIGH - LOW), 0, 1)
-    fade = np.clip((BEACH_REACH - away) / (BEACH_REACH / 2), 0, 1)
-    return np.where(wet, land, land + (np.minimum(land, rise) - land) * share * fade).astype(np.float32)
+    result = land.astype(np.float32)
+
+    def work(wide, inner, strip):
+        ground, sea = land[wide], wet[wide]
+        if not sea.any():
+            return
+        away = (distance_transform_edt(~sea) - 0.5) * TEXEL
+        rise = SEA + DRY + away * (BEACH + BEACH_BEND * away)
+        share = np.clip((HIGH - maximum_filter(ground, near)) / (HIGH - LOW), 0, 1)
+        fade = np.clip((BEACH_REACH - away) / (BEACH_REACH / 2), 0, 1)
+        result[strip] = np.where(sea, ground, ground + (np.minimum(ground, rise) - ground) * share * fade)[inner]
+
+    strips.each(len(land), 32, work, progress)  # Four times as far as BEACH_REACH
+    return result
 
 
-def sea_bed(land, wet, known, trust):
+OPEN = 768  # Texels. So far from the shore nothing depends on how far it is: 3 km
+
+
+def sea_bed(land, wet, known, trust, progress=nothing):
     """Lowers the land under the sea. Nothing on dry land changes, so the coast stays where it is."""
     if not wet.any():
         return land
-    away = np.maximum(distance_transform_edt(np.pad(wet, 1, mode="edge"))[1:-1, 1:-1] * TEXEL - TEXEL / 2, 0) \
-        if not wet.all() else np.full(land.shape, 1e4)
-    usual = SHELTERED * (1 - np.exp(-away / 70.0))
-    depth = usual + (np.maximum(known, usual * 0.6) - usual) * trust
-    depth = np.minimum(depth, SLOPE * np.minimum(away, SHELF) + STEEPEST * np.maximum(away - SHELF, 0))
-    depth = np.clip(depth, 0.15, DEEPEST).astype(np.float32)
-    return np.where(wet, np.minimum(land, SEA - depth), land)
+    result = land.astype(np.float32)
+
+    def work(wide, inner, strip):
+        sea = wet[wide]
+        if not sea[inner].any():
+            return
+        away = np.maximum(distance_transform_edt(np.pad(sea, 1, mode="edge"))[1:-1, 1:-1][inner] * TEXEL - TEXEL / 2, 0) \
+            if not sea.all() else np.full(land[strip].shape, 1e4)
+        usual = SHELTERED * (1 - np.exp(-away / 70.0))
+        depth = usual + (np.maximum(known[strip], usual * 0.6) - usual) * trust[strip]
+        depth = np.minimum(depth, SLOPE * np.minimum(away, SHELF) + STEEPEST * np.maximum(away - SHELF, 0))
+        depth = np.clip(depth, 0.15, DEEPEST).astype(np.float32)
+        result[strip] = np.where(wet[strip], np.minimum(land[strip], SEA - depth), land[strip])
+
+    strips.each(len(land), OPEN, work, progress, height=2 * strips.ROWS, at_once=2)
+    return result
 
 
-def lake_beds(land, parts, wet):
+def lake_beds(land, parts, wet, progress=nothing):
     """Lakes get a bed that is deepest far from the shore, more so in large ones.
 
     `parts` has a number for each lake at its texels, since two that touch can be at different heights, on both sides
@@ -94,7 +116,7 @@ def lake_beds(land, parts, wet):
     parts = np.where(wet, 0, parts)
     drawn = parts > 0
     done = []
-    for i, place in enumerate(find_objects(parts), 1):
+    for i, place in enumerate(counted(find_objects(parts), progress, "lakes"), 1):
         if place is None:  # Covered by others
             continue
         place = tuple(slice(max(s.start - 6, 0), s.stop + 6) for s in place)
@@ -194,7 +216,7 @@ def under_banks(surface, land):
     for hidden in HIDDEN:
         beside = maximum_filter(surface, 3)
         new = (surface == NONE) & (beside != NONE)
-        surface[new] = np.minimum(beside, land - hidden)[new]
+        surface[new] = np.minimum(beside[new], land[new] - hidden)
     return surface
 
 
@@ -203,7 +225,7 @@ def at(field, order=1):
     return lambda p: map_coordinates(field, (p[:, ::-1] / TEXEL - 0.5).T, order=order, mode="nearest")
 
 
-def river_beds(land, water, flows, outlines, wet):
+def river_beds(land, water, flows, outlines, wet, progress=nothing):
     """Cuts rivers and streams into the land, and adds their water to `water`.
 
     Also returns the outlines without a river in them, numbered. Their height is not known."""
@@ -212,6 +234,7 @@ def river_beds(land, water, flows, outlines, wet):
     lowest = minimum_filter(land, 3)  # Lines and heights are not always in quite the same place
     courses = follow(flows, at(lowest), at(standing, order=0))
     still = standing != NONE
+    del standing  # Large, as all of these
 
     # Rivers with an outline are as high as the nearest point of their middle
     broad = (features.draw(outlines, land.shape) > 0) & ~still
@@ -238,7 +261,7 @@ def river_beds(land, water, flows, outlines, wet):
         water[place][inside] = surface[inside]
 
     ground = at(lowest)
-    for flow, course in zip(flows, courses):
+    for flow, course in counted(list(zip(flows, courses)), progress, "rivers and streams"):
         half, deep = FLOW[flow.tags["waterway"]]
         width = features.number(flow.tags.get("width"))
         half = min(max(width / 2 if width else half, 3.0), 60.0)  # Narrower would fall between the texels

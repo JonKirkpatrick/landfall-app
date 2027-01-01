@@ -11,6 +11,7 @@ from pathlib import Path
 import numpy as np
 
 from . import regionfile, roads
+from .progress import counted, nothing
 from .recipe import APRON, RESOLUTION, SEA
 from .water import NONE
 
@@ -37,7 +38,7 @@ def path_of(out, name):
     return Path(out) / (name + regionfile.SUFFIX)
 
 
-def write(recipe, channels, out, ribbons=(), picture=None):
+def write(recipe, channels, out, ribbons=(), picture=None, progress=nothing):
     """Writes the whole region or nothing, and leaves nothing else behind.
 
     `picture` is red, green and blue for every pixel, from above."""
@@ -50,11 +51,9 @@ def write(recipe, channels, out, ribbons=(), picture=None):
     for channel, field in channels.items():
         fine, kind, values = layout(channel)
         expected = tuple((n - APRON) * fine + APRON for n in recipe.shape) + values
-        if field.shape != expected or not np.isfinite(field).all():
+        if field.shape != expected or not np.isfinite(field.min() + field.max()):
             raise ValueError(f"Something is wrong with the {channel}")
-        if kind == "<f4":
-            field = np.round(field * STEPS) / STEPS
-        ready[channel] = field.astype(kind)
+        ready[channel] = field
 
     lat, lon = recipe.frame.to_degrees(*recipe.corner)
     info = {
@@ -79,10 +78,13 @@ def write(recipe, channels, out, ribbons=(), picture=None):
         row, col = place
         made = []
         for channel, field in ready.items():
-            fine = layout(channel)[0]
+            fine, kind, _ = layout(channel)
             step, side = RESOLUTION * fine, RESOLUTION * fine + APRON
             y, x = (row - recipe.rows[0]) * step, (col - recipe.cols[0]) * step
             tile = field[y:y + side, x:x + side]
+            if kind == "<f4":
+                tile = np.round(tile * STEPS) / STEPS
+            tile = tile.astype(kind)
             if channel in NOTHING and tile.max() <= max(NOTHING[channel], SEA):
                 continue  # The game knows of the sea
             part, packing = PART[channel]
@@ -98,8 +100,9 @@ def write(recipe, channels, out, ribbons=(), picture=None):
         if picture is not None:
             height, width, _ = picture.shape
             region.add("PICT", struct.pack("<HH", width, height) + picture.astype(np.uint8).tobytes())
-        for some in pool.map(packed, places):
-            for part in some:
+        made = pool.map(packed, places)
+        for _ in counted(places, progress, "tiles"):
+            for part in next(made):
                 region.add_packed(*part)
     return target
 

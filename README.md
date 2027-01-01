@@ -24,10 +24,10 @@ On a Mac the program is `Landfall.app/Contents/MacOS/landfall`. `--cache` and `-
 
 The game builds its locations with `landfall build`, so these must stay as they are:
 
-- Each step is a line of its own, printed at once. Progress begins with two spaces.
+- Each step is a line of its own, printed at once when it begins. Progress begins with two spaces, such as `  1,200 of 41,701 roads`.
 - The last line begins with `Written to`, and the program ends with 0.
 - If something goes wrong, the last line on standard error says what, and the program ends with 1.
-- `landfall version` has the lines `landfall 0.2.0` and `region format 1`: its own version, and that of the files it writes. The game only uses a Landfall whose region format it knows.
+- `landfall version` has the lines `landfall 0.2.1` and `region format 1`: its own version, and that of the files it writes. The game only uses a Landfall whose region format it knows.
 
 ## Recipes
 

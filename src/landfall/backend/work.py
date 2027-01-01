@@ -10,6 +10,7 @@ import unicodedata
 from landfall.folders import Folders
 from landfall.terrain import heights, pipeline, tileset
 from landfall.terrain import recipe as recipes
+from landfall.terrain.progress import words
 
 LARGEST = 60  # Tiles along a side
 LONGEST = 60  # Letters in a title
@@ -136,9 +137,9 @@ class Work:
                 self.job["lines"].append(line)
                 self.job["progress"] = None
 
-        def progress(what: str, done: int, total: int) -> None:
+        def progress(what: str, done: int, total: int, unit: str = "") -> None:
             with self.lock:
-                self.job["progress"] = [what, done, total]
+                self.job["progress"] = [words(done, total, unit), done, total]
 
         error = None
         try:

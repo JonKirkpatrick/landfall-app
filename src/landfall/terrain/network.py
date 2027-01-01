@@ -12,6 +12,7 @@ from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import splu
 from scipy.spatial import cKDTree
 
+from .progress import counted, nothing
 from .roads import LANE, Road
 
 STEP = 8.0         # Metres between points
@@ -53,6 +54,7 @@ SIDE = 30.0        # Metres that they must do so for
 ALONE = 500.0      # Metres of road that lead nowhere else and are left out
 REACH = 12.0       # Metres from an end that leads nowhere to the edge of a road that it then joins
 SHIFT = 60.0       # Metres of road that give way when its end moves
+ROUNDS = 12        # Each can make new small things that the next one clears up
 
 
 def wanted(road):
@@ -96,18 +98,22 @@ class Edge:
         keep[-1] = True
         self.sense = sense
         self.a, self.b, self.points, self.source = a, b, points[keep], np.asarray(source)[keep[1:]]
-        self.length = lengths(self.points)[-1]
+        self.along = lengths(self.points)  # Metres from its start to each point
+        self.length = self.along[-1]
+        self.wide = self.ranked = None  # What Network.width and rank have found
         self.box = self.points.min(0).tolist(), self.points.max(0).tolist()
 
     def seen_from(self, node):
         return self if self.a == node else self.turned()
 
     def turned(self):
-        return Edge(self.b, self.a, self.points[::-1], self.source[::-1], -self.sense)
+        other = Edge(self.b, self.a, self.points[::-1], self.source[::-1], -self.sense)
+        other.wide, other.ranked = self.wide, self.ranked
+        return other
 
     def part(self, start, end, a, b):
         """From so many metres along to so many."""
-        along = lengths(self.points)
+        along = self.along
         inner = (along > start + 0.5) & (along < end - 0.5)
         cut = np.concatenate([[start], along[inner], [end]])
         points = np.column_stack([np.interp(cut, along, self.points[:, i]) for i in (0, 1)])
@@ -116,20 +122,54 @@ class Edge:
 
     def evened(self):
         """The same with a point every few metres."""
-        along = lengths(self.points)
+        along = self.along
         cut = np.linspace(0, self.length, max(int(round(self.length / STEP)), 1) + 1)
         points = np.column_stack([np.interp(cut, along, self.points[:, i]) for i in (0, 1)])
         middle = (cut[:-1] + cut[1:]) / 2
         return Edge(self.a, self.b, points, self.source[np.clip(np.searchsorted(along, middle) - 1, 0, len(self.source) - 1)], self.sense)
 
 
+class Boxes:
+    """Finds the edges whose box is near a place, without looking at each one. Edges may come and go meanwhile."""
+
+    MANY = 200  # New edges until it is worth sorting them in
+
+    def __init__(self, net, margin):
+        self.net, self.margin = net, margin
+        self.sort_in()
+
+    def sort_in(self):
+        self.last = self.net.count
+        self.numbers = list(self.net.edges)
+        boxes = np.array([e.box for e in self.net.edges.values()]).reshape(-1, 2, 2)
+        self.left, self.top = (boxes[:, 0] - self.margin).T
+        self.right, self.bottom = (boxes[:, 1] + self.margin).T
+
+    def around(self, place):
+        """Their numbers, the oldest first. Numbers only ever go up, and an edge that changes gets a new one."""
+        if self.net.count - self.last > self.MANY:
+            self.sort_in()
+        x, y = place
+        near = np.flatnonzero((self.left < x) & (x < self.right) & (self.top < y) & (y < self.bottom))
+        found = [n for n in (self.numbers[i] for i in near) if n in self.net.edges]
+        for number in range(self.last + 1, self.net.count + 1):
+            if (edge := self.net.edges.get(number)) is not None:
+                (left, top), (right, bottom) = edge.box
+                if (left - self.margin < place[0] < right + self.margin
+                        and top - self.margin < place[1] < bottom + self.margin):
+                    found.append(number)
+        return found
+
+
 class Network:
-    def __init__(self, roads, ground):
-        self.roads, self.ground = roads, ground
+    def __init__(self, roads, ground, progress=nothing):
+        self.roads, self.ground, self.progress = roads, ground, progress
+        self.round = ""  # In words, for whoever waits
         self.widths = [width_of(r) for r in roads]
         self.places, self.edges, self.at = {}, {}, defaultdict(set)
         self.size = {}  # How far the junctions that were joined to each one lie from it
         self.resized = {}  # What as_wide has made
+        self.clear = {}  # Pairs of edges at a junction that part_fork had nothing to do for
         self.count = 0
         uses = defaultdict(int)
         for road in roads:
@@ -161,10 +201,14 @@ class Network:
         return sum(1 + (self.edges[e].a == self.edges[e].b) for e in self.at[node])
 
     def width(self, edge):
-        return float(np.median([self.widths[s] for s in edge.source])) if len(edge.source) else 0.0
+        if edge.wide is None:
+            edge.wide = float(np.median([self.widths[s] for s in edge.source])) if len(edge.source) else 0.0
+        return edge.wide
 
     def rank(self, edge):
-        return float(np.median([rank_of(self.roads[s]) for s in edge.source])) if len(edge.source) else 0.0
+        if edge.ranked is None:
+            edge.ranked = float(np.median([rank_of(self.roads[s]) for s in edge.source])) if len(edge.source) else 0.0
+        return edge.ranked
 
     def join_ends(self):
         """Where only two meet there is no junction."""
@@ -177,17 +221,22 @@ class Network:
     # Making it simpler
     def simplify(self):
         self.join_halves()
-        for _ in range(12):
+        for turn in range(ROUNDS):
+            self.round = f", round {turn + 1} of {ROUNDS} at most"
             before = self.count
             for step in self.drop_stubs, self.shrink, self.drop_loops, self.join_halves, self.join_twins, self.join_loose, self.part_forks:
                 step()
                 self.join_ends()
             if self.count == before:
                 break
+        self.round = ""
         self.pair_slips()
         self.join_ends()
         self.drop_alone()
         self.steady()
+
+    def counted(self, things, unit):
+        return counted(things, self.progress, unit + self.round)
 
     def steady(self):
         """Evens out widths: what is wider or narrower for only a short way becomes as wide as what is beside it."""
@@ -219,6 +268,7 @@ class Network:
             for (number, p, _), wide, old in zip(pieces, fixed, widths):
                 if wide != old:
                     self.edges[number].source[p] = self.as_wide(self.edges[number].source[p], wide)
+                    self.edges[number].wide = None
 
     def as_wide(self, source, wide):
         """The same road with another width."""
@@ -243,21 +293,21 @@ class Network:
 
     def join_loose(self):
         """What ends at the edge of another road, or on it, joins it."""
-        for node in [n for n in self.at if len(self.at[n]) == 1 and self.degree(n) == 1]:
+        boxes = Boxes(self, WIDEST + REACH)
+        for node in self.counted([n for n in self.at if len(self.at[n]) == 1 and self.degree(n) == 1], "loose ends"):
             if self.degree(node) != 1:
                 continue
             number = next(iter(self.at[node]))
             edge, place = self.edges[number], self.places[node]
             layer = self.roads[edge.seen_from(node).source[0]].layer
             best = None
-            for other, road in self.edges.items():
-                (left, top), (right, bottom) = road.box
-                if other == number or not (left - WIDEST - REACH < place[0] < right + WIDEST + REACH
-                                           and top - WIDEST - REACH < place[1] < bottom + WIDEST + REACH):
+            for other in boxes.around(place):
+                if other == number:
                     continue
+                road = self.edges[other]
                 reach = (self.width(edge) + self.width(road)) / 2 + REACH
                 away, along = to_line(place[None], road.points)
-                piece = min(np.searchsorted(lengths(road.points), along[0]), len(road.source)) - 1
+                piece = min(np.searchsorted(road.along, along[0]), len(road.source)) - 1
                 if away[0] < reach and self.roads[road.source[max(piece, 0)]].layer == layer and (best is None or away[0] < best[0]):
                     best = away[0], other, along[0]
             if best is None:
@@ -295,7 +345,7 @@ class Network:
             if edge.length < SIDE or edge.a == edge.b or (halves and not self.is_half(edge)):
                 continue
             here = np.linspace(0, edge.length, int(edge.length / 6) + 2)
-            measured = lengths(edge.points)
+            measured = edge.along
             points = np.column_stack([np.interp(here, measured, edge.points[:, i]) for i in (0, 1)])
             ways = np.gradient(points, axis=0)
             source = edge.source[np.clip(np.searchsorted(measured, here) - 1, 0, len(edge.source) - 1)]
@@ -310,7 +360,8 @@ class Network:
         good = numbers[i] != numbers[j]
         if halves:
             gap = at[j] - at[i]
-            rank = np.array([self.rank(self.edges[e]) for e in numbers[i]])
+            ranks = {e: self.rank(self.edges[e]) for e in set(numbers.tolist())}
+            rank = np.array([ranks[e] for e in numbers[i].tolist()])
             good &= (cos < -0.9) & (np.abs((gap * way[i]).sum(1)) < 8) & (np.hypot(*gap.T) < np.where(rank >= 6, HIGHWAY, HALVES))
         else:
             good &= (layer[i] == layer[j]) & (np.abs(cos) > 0.94) & (np.hypot(*(at[i] - at[j]).T) < wide[i] + wide[j] + TWINS)
@@ -319,7 +370,8 @@ class Network:
         for a, b in zip(i[good], j[good]):
             a, b = (a, b) if (weight[numbers[a]], numbers[a]) > (weight[numbers[b]], numbers[b]) else (b, a)
             beside[numbers[a], numbers[b]].append((along[a], along[b]))
-        for (major, minor), found in sorted(beside.items(), key=lambda item: (weight[item[0][0]][0], len(item[1])), reverse=True):
+        for (major, minor), found in self.counted(
+                sorted(beside.items(), key=lambda item: (weight[item[0][0]][0], len(item[1])), reverse=True), "roads side by side"):
             if major not in self.edges or minor not in self.edges or (halves and not self.are_halves(major, minor)):
                 continue
             found = np.array(sorted(found))
@@ -331,7 +383,7 @@ class Network:
 
     def main_road(self, edge):
         """The road halfway along it."""
-        return self.roads[edge.source[min(np.searchsorted(lengths(edge.points)[1:], edge.length / 2), len(edge.source) - 1)]]
+        return self.roads[edge.source[min(np.searchsorted(edge.along[1:], edge.length / 2), len(edge.source) - 1)]]
 
     def is_half(self, edge):
         road = self.main_road(edge)
@@ -347,7 +399,7 @@ class Network:
 
     def join_twin(self, major, minor, from_a, to_a, from_b, to_b, halves):
         one, two = self.edges[major], self.edges[minor]
-        places = np.array([[np.interp(s, lengths(e.points), e.points[:, i]) for i in (0, 1)]
+        places = np.array([[np.interp(s, e.along, e.points[:, i]) for i in (0, 1)]
                            for e, s in ((one, from_a), (two, from_b), (two, to_b))])
         if np.hypot(*(places[0] - places[1])) > np.hypot(*(places[0] - places[2])):  # They run in opposite directions
             two = two.turned()
@@ -369,7 +421,7 @@ class Network:
         middle = one.part(*cuts[0], *nodes).evened()
         if halves:
             _, where = to_line(middle.points, two.points)
-            other = np.column_stack([np.interp(where, lengths(two.points), two.points[:, i]) for i in (0, 1)])
+            other = np.column_stack([np.interp(where, two.along, two.points[:, i]) for i in (0, 1)])
             fresh = {}
             for s in set(middle.source):
                 fresh[s] = len(self.roads)
@@ -401,7 +453,7 @@ class Network:
     def moved(self, edge, node, at_end):
         """The same, with one end where that junction is."""
         edge = edge.evened()
-        along = lengths(edge.points)
+        along = edge.along
         away = along[-1] - along if at_end else along
         shift = self.places[node] - edge.points[-1 if at_end else 0]
         return Edge(edge.a, edge.b, edge.points + np.clip(1 - away / min(SHIFT, max(edge.length, 1)), 0, 1)[:, None] * shift, edge.source, edge.sense)
@@ -428,7 +480,7 @@ class Network:
             if all(inside) and edge.length < LOOP:
                 continue
             edge = edge.evened()
-            points, along = edge.points.copy(), lengths(edge.points)
+            points, along = edge.points.copy(), edge.along
             for is_in, away, k in (inside[0], along, 0), (inside[1], along[-1] - along, -1):
                 if is_in:
                     points += np.clip(1 - away / min(SHIFT, max(edge.length, 1)), 0, 1)[:, None] * (middle - edge.points[k])
@@ -491,13 +543,21 @@ class Network:
 
     def part_forks(self):
         """Where two roads part so slowly that they lie on each other, the lesser one leaves later."""
-        for node in list(self.at):
+        for node in self.counted(list(self.at), "junctions"):
             again = len(self.at[node]) > 1
             while again:
                 again = False
                 arms = sorted(self.at[node], key=lambda e: self.weight(self.edges[e]), reverse=True)
                 for i, j in ((i, j) for k, i in enumerate(arms) for j in arms[k + 1:]):
-                    if self.edges[i].a != self.edges[i].b and self.edges[j].a != self.edges[j].b and self.part_fork(node, i, j):
+                    pair = self.edges[i], self.edges[j]
+                    if any(e.a == e.b for e in pair):
+                        continue
+                    seen = self.clear.get((node, i, j))  # An edge that changes is another object
+                    if seen and seen[0] is pair[0] and seen[1] is pair[1]:
+                        continue
+                    if not self.part_fork(node, i, j):
+                        self.clear[node, i, j] = pair
+                    else:
                         again = True
                         break
 
@@ -539,11 +599,11 @@ class Network:
         if main is None or old.b == to:
             return
         aside, where = to_line(old.points, main.seen_from(to).points)
-        clear = np.flatnonzero((where > np.maximum(FORK - 8, 1.8 * aside)) & (lengths(old.points) < old.length - 12))
+        clear = np.flatnonzero((where > np.maximum(FORK - 8, 1.8 * aside)) & (old.along < old.length - 12))
         if not len(clear):
             return
         self.remove(slip)
-        rest = old.part(lengths(old.points)[clear[0]], old.length, to, old.b)
+        rest = old.part(old.along[clear[0]], old.length, to, old.b)
         self.add(Edge(to, old.b, np.concatenate([self.places[to][None], rest.points]), np.concatenate([rest.source[:1], rest.source]), rest.sense))
 
     def part_fork(self, node, major, minor):
@@ -552,7 +612,7 @@ class Network:
         steps = np.arange(4.0, reach, 4.0)
         if not len(steps):
             return False
-        along = lengths(two.points)
+        along = two.along
         places = np.column_stack([np.interp(steps, along, two.points[:, i]) for i in (0, 1)])
         away, where = to_line(places, one.points)
         clear = np.flatnonzero(away > (self.width(one) + self.width(two)) / 2 + APART)
