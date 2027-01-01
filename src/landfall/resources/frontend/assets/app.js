@@ -361,6 +361,7 @@ async function refresh() {
     $("progress").hidden = !job.busy;
     if (job.progress?.[2]) { $("progress").max = job.progress[2]; $("progress").value = job.progress[1]; }
     else $("progress").removeAttribute("value");
+    $("howfar").textContent = job.busy ? job.progress?.[0] ?? "" : "";
   }
   $("regions").replaceChildren(...state.regions.map(region => {
     const item = document.createElement("li"), button = document.createElement("button");

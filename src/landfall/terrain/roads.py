@@ -9,7 +9,8 @@ from scipy.ndimage import distance_transform_edt
 from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import splu
 
-from . import features
+from . import features, strips
+from .progress import counted, nothing
 from .recipe import TEXEL
 from .water import NONE, at
 
@@ -182,7 +183,7 @@ class Course:
     heights: np.ndarray
 
 
-def crossings(roads, chains, places):
+def crossings(roads, chains, places, progress=nothing):
     """Where a bridge passes over another road: which two, and for either the points before and after, and the share of
     the way between them."""
     first = np.concatenate([c[:-1] for c in chains])
@@ -192,7 +193,7 @@ def crossings(roads, chains, places):
     start, way = places[first], places[last] - places[first]
     low, high = np.minimum(start, start + way), np.maximum(start, start + way)
     found = []
-    for n, road in enumerate(roads):
+    for n, road in enumerate(counted(roads, progress, "roads")):
         if not road.bridge:
             continue
         for k in np.flatnonzero(owner == n):
@@ -209,7 +210,7 @@ def crossings(roads, chains, places):
     return found
 
 
-def courses(roads, ground, planes=False):
+def courses(roads, ground, planes=False, progress=nothing):
     """How high each road lies: near the ground, but even, and the same for all that meet in a point.
 
     `ground` gives the height of the land at points. Bridges take no notice of it, only of what they join and of the
@@ -234,7 +235,7 @@ def courses(roads, ground, planes=False):
         return []
     places = np.array(places)
     land = ground(places)
-    over = [c for c in crossings(roads, chains, places) if roads[c[1]].even]
+    over = [c for c in crossings(roads, chains, places, progress) if roads[c[1]].even]
 
     # The least squares of: how far it is from the ground, and how much its slope changes
     weight = np.zeros(len(places))
@@ -387,7 +388,7 @@ def split(found, shape):
     return ground, bridges
 
 
-def grade(land, surface, wet, lakes, found, bridges=()):
+def grade(land, surface, wet, lakes, found, bridges=(), progress=nothing):
     """Levels the ground across roads, with banks beside them. Streams go through below them.
 
     `surface` is the height of the water, `wet` the sea and `lakes` what else must not be filled in. Where there is
@@ -395,26 +396,36 @@ def grade(land, surface, wet, lakes, found, bridges=()):
     pieces, painted = paint([c for c in found if c.road.even > 0], land.shape)
     if not (painted >= 0).any():
         return dig(land, surface, wet, np.zeros(land.shape, bool), found, bridges), surface
-    away, nearest = distance_transform_edt(painted < 0, return_indices=True)
-    close = away * TEXEL < BANK_REACH + pieces[:, 6].max() + SHOULDER + TEXEL
-    rows, cols = np.nonzero(close)
-    near = pieces[painted[nearest[0][close], nearest[1][close]]]
-    x, y = (cols + 0.5) * TEXEL - near[:, 0], (rows + 0.5) * TEXEL - near[:, 1]
-    dx, dy = near[:, 3] - near[:, 0], near[:, 4] - near[:, 1]
-    along = np.clip((x * dx + y * dy) / np.maximum(dx * dx + dy * dy, 1e-6), 0, 1)
-    height = near[:, 2] + along * (near[:, 5] - near[:, 2])
-    away = np.maximum(np.hypot(x - along * dx, y - along * dy) - np.maximum(near[:, 6] + SHOULDER, LEVEL), 0)
+    reach = BANK_REACH + pieces[:, 6].max() + SHOULDER + TEXEL
+    before, standing = land, surface
+    land, surface, level = land.copy(), surface.copy(), np.zeros(land.shape, bool)
 
-    ground, water = land[close], surface[close]
-    stream = (water != NONE) & ~wet[close] & ~lakes[close]
-    rise = away * (BANK + BANK_BEND * away)
-    banked = np.clip(ground, height - rise, height + rise)
-    change = (away < BANK_REACH) & (water == NONE) & ~wet[close] | (away <= 0) & stream
-    land, surface = land.copy(), surface.copy()
-    land[close] = np.where(change, banked, ground).astype(np.float32)
-    surface[close] = np.where(change, NONE, water)
-    level = np.zeros(land.shape, bool)
-    level[close] = away <= 0
+    def work(wide, inner, strip):
+        if not (painted[wide] >= 0).any():
+            return
+        away, nearest = distance_transform_edt(painted[wide] < 0, return_indices=True)
+        close = away * TEXEL < reach
+        close[:inner.start] = close[inner.stop:] = False
+        rows, cols = np.nonzero(close)
+        near = pieces[painted[wide][nearest[0][close], nearest[1][close]]]
+        rows += wide.start
+        x, y = (cols + 0.5) * TEXEL - near[:, 0], (rows + 0.5) * TEXEL - near[:, 1]
+        dx, dy = near[:, 3] - near[:, 0], near[:, 4] - near[:, 1]
+        along = np.clip((x * dx + y * dy) / np.maximum(dx * dx + dy * dy, 1e-6), 0, 1)
+        height = near[:, 2] + along * (near[:, 5] - near[:, 2])
+        away = np.maximum(np.hypot(x - along * dx, y - along * dy) - np.maximum(near[:, 6] + SHOULDER, LEVEL), 0)
+
+        here = rows, cols
+        ground, water, sea = before[here], standing[here], wet[here]
+        stream = (water != NONE) & ~sea & ~lakes[here]
+        rise = away * (BANK + BANK_BEND * away)
+        banked = np.clip(ground, height - rise, height + rise)
+        change = (away < BANK_REACH) & (water == NONE) & ~sea | (away <= 0) & stream
+        land[here] = np.where(change, banked, ground).astype(np.float32)
+        surface[here] = np.where(change, NONE, water)
+        level[here] = away <= 0
+
+    strips.each(len(land), int(np.ceil(reach / TEXEL)) + 2, work, progress)
     return dig(land, surface, wet, level, found, bridges), surface
 
 
@@ -471,34 +482,48 @@ def settle(course, land, level, on_land):
     course.heights[:] -= np.linspace(*gaps, len(course.heights))
 
 
-def build(shape, found):
+STRIP = 2048  # Rows of the road tiles that are worked out at once
+
+
+def build(shape, found, progress=nothing):
     """The road tiles as one array: for every texel of 2 m, the metres to the edge of the nearest road, from -RANGE
     on it to RANGE, and whether that is paved. Both as bytes.
 
     Measured from the lines themselves instead of from painted texels, so roads are as smooth as the data."""
     fine = TEXEL / FINENESS
     shape = tuple((n - 1) * FINENESS + 1 for n in shape)
-    nearest = np.full(shape, RANGE, np.float32)
-    paved = np.zeros(shape, np.uint8)
-    for course in sorted(found, key=lambda c: c.road.paved):
-        half = course.road.width / 2
+    result = np.empty((*shape, 2), np.uint8)
+    found = sorted(found, key=lambda c: c.road.paved)
+    # Every straight piece, in the order in which they are drawn
+    pieces = [(a, b, c.road.width / 2, c.road.paved) for c in found
+              for points in [c.road.points - TEXEL / 2]  # The first texel is where the first one of the heights is
+              for a, b in zip(points[:-1], points[1:])]
+    strips = [[] for _ in range(0, shape[0], STRIP)]
+    for piece in pieces:
+        a, b, half, _ = piece
         reach = half + RANGE
-        # The first texel is where the first one of the heights is
-        points = course.road.points - TEXEL / 2
-        for a, b in zip(points[:-1], points[1:]):
-            low = np.maximum(np.floor((np.minimum(a, b) - reach) / fine).astype(int), 0)
-            high = np.minimum(np.ceil((np.maximum(a, b) + reach) / fine).astype(int) + 1, shape[::-1])
-            if (low >= high).any():
-                continue
+        low = np.maximum(np.floor((np.minimum(a, b) - reach) / fine).astype(int), 0)
+        high = np.minimum(np.ceil((np.maximum(a, b) + reach) / fine).astype(int) + 1, shape[::-1])
+        if (low >= high).any():
+            continue
+        for n in range(low[1] // STRIP, (high[1] - 1) // STRIP + 1):
+            strips[n].append((*piece, low, high))
+    for n, strip in enumerate(counted(strips, progress, "strips of land")):
+        first, last = n * STRIP, min((n + 1) * STRIP, shape[0])
+        nearest = np.full((last - first, shape[1]), RANGE, np.float32)
+        paved = np.zeros(nearest.shape, np.uint8)
+        for a, b, half, on_asphalt, low, high in strip:
+            top, bottom = max(low[1], first), min(high[1], last)
             x = np.arange(low[0], high[0]) * fine - a[0]
-            z = (np.arange(low[1], high[1]) * fine - a[1])[:, None]
+            z = (np.arange(top, bottom) * fine - a[1])[:, None]
             dx, dz = b - a
             length = dx * dx + dz * dz
             along = np.clip((x * dx + z * dz) / length, 0.0, 1.0) if length > 0 else 0.0
             distance = np.hypot(x - along * dx, z - along * dz) - half
-            window = slice(low[1], high[1]), slice(low[0], high[0])
+            window = slice(top - first, bottom - first), slice(low[0], high[0])
             closer = distance < nearest[window]
             nearest[window][closer] = distance[closer]
-            paved[window][closer] = 255 if course.road.paved else 0
-    value = np.round((np.clip(nearest, -RANGE, RANGE) + RANGE) / (2 * RANGE) * 255).astype(np.uint8)
-    return np.stack([value, paved], axis=-1)
+            paved[window][closer] = 255 if on_asphalt else 0
+        result[first:last, :, 0] = np.round((np.clip(nearest, -RANGE, RANGE) + RANGE) / (2 * RANGE) * 255).astype(np.uint8)
+        result[first:last, :, 1] = paved
+    return result

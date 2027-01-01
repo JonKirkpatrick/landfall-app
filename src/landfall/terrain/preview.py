@@ -5,7 +5,7 @@ import rasterio
 from PIL import Image
 from rasterio.enums import Resampling
 
-from . import cover, recipe as recipes, roads, tileset
+from . import cover, recipe as recipes, roads, strips, tileset
 
 SEA = 45, 85, 140
 COVERS = {cover.WOODS: (60, 110, 55), cover.SCRUB: (125, 145, 80), cover.HEATH: (160, 135, 100), cover.MARSH: (130, 110, 150),
@@ -34,19 +34,33 @@ def small(channels, size=256):
 
 def drawn(channels, sea=0.0):
     """Red, green and blue for every texel."""
+    rows, cols = channels["height"].shape
+    fields = {**channels, "roads": channels["roads"][::roads.FINENESS, ::roads.FINENESS]} if "roads" in channels else channels
+    picture = np.empty((rows, cols, 3), np.uint8)
+
+    def work(wide, inner, strip):
+        picture[strip] = drawn_at_once({channel: field[wide] for channel, field in fields.items()}, sea)[inner]
+
+    strips.each(rows, 1, work, height=256)  # The light on a row depends on those beside it
+    return picture
+
+
+def drawn_at_once(channels, sea):
     land = channels["height"]
     picture = relief(land, recipes.TEXEL, recipes.TEXEL)
     if "cover" in channels:
-        kinds, light = channels["cover"], picture / 150
+        kinds = channels["cover"]
+        colours, known = np.zeros((256, 3), int), np.zeros(256, bool)
         for kind, colour in COVERS.items():
-            picture = np.where((kinds == kind)[..., None], np.clip(np.array(colour) * light, 0, 255), picture)
+            colours[kind], known[kind] = colour, True
+        picture = np.where(known[kinds][..., None], np.clip(colours[kinds] * (picture / 150), 0, 255), picture)
     surface = np.full(land.shape, sea, np.float32)
     if "water" in channels:
         surface = np.maximum(surface, channels["water"])
     depth = np.maximum(surface - land, 0)[..., None]
     picture = np.where(depth > 0, np.array(SHALLOW) + (np.array(DEEP) - SHALLOW) * (1 - np.exp(-depth / 25)), picture)
     if "roads" in channels:
-        road = channels["roads"][::roads.FINENESS, ::roads.FINENESS]
+        road = channels["roads"]
         picture[road[..., 0] < 128] = (150, 110, 60)
         picture[(road[..., 0] < 128) & (road[..., 1] > 127)] = (215, 70, 35)
     return picture.astype(np.uint8)

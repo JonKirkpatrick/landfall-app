@@ -6,6 +6,7 @@ with "Written to". Whatever went wrong is the last line on standard error, and t
 
 import argparse
 import sys
+import time
 import webbrowser
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
@@ -17,21 +18,30 @@ from landfall.folders import Folders
 from landfall.terrain import pipeline, regionfile, tileset
 from landfall.terrain import preview as pictures
 from landfall.terrain import recipe as recipes
+from landfall.terrain.progress import words
 
 
 class Shown:
-    """Progress on one line of the terminal."""
+    """Progress on lines of their own, but not so many that nobody can read them."""
+
+    OFTEN = 0.5  # Seconds between counts
 
     def __init__(self):
         self.last = None
+        self.then = time.monotonic()
 
-    def __call__(self, what, done, total):
-        now = done * 10 // total if total else done // 5_000_000
-        if now != self.last:
-            self.last = now
-            print(
-                f"  {done / 1e6:.0f} MB" + (f" of {total / 1e6:.0f}" if total else ""), flush=True
-            )
+    def __call__(self, what, done, total, unit=""):
+        if unit:
+            now = time.monotonic()
+            if now - self.then < self.OFTEN:
+                return
+            self.then, self.last = now, None
+        else:
+            part = what, done * 10 // total if total else done // 5_000_000
+            if part == self.last:
+                return
+            self.last = part
+        print(f"  {words(done, total, unit)}", flush=True)
 
 
 def build(args):

@@ -12,6 +12,7 @@ import certifi
 import osmium
 
 from .heights import cell_name, cells
+from .progress import nothing
 from .recipe import TEXEL
 
 COPERNICUS = "https://copernicus-dem-30m.s3.amazonaws.com"
@@ -52,10 +53,6 @@ COVER = """
 
 class Unavailable(OSError):
     """Something could not be downloaded."""
-
-
-def nothing(*_):
-    pass
 
 
 def trusted():

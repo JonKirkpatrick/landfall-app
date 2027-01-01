@@ -8,6 +8,7 @@ from dataclasses import replace
 import numpy as np
 
 from .network import EVENER, WIDER, Network, wanted  # noqa: F401
+from .progress import counted, nothing
 from .recipe import SEA, TEXEL
 from .roads import BANK, BANK_BEND, BANK_REACH
 from .water import NONE
@@ -16,11 +17,11 @@ HIDDEN = 1.0       # Metres at each edge
 EASE = 45.0        # Metres from a junction until a road is level from side to side
 
 
-def soften(roads, ground=None):
+def soften(roads, ground=None, progress=nothing):
     """Leaves out what is minor, turns tangles into plain junctions, and makes the rest wider and smoother.
 
     `ground` gives the height of the land at points."""
-    net = Network([r for r in roads if wanted(r)], ground or (lambda p: np.zeros(len(p))))
+    net = Network([r for r in roads if wanted(r)], ground or (lambda p: np.zeros(len(p))), progress)
     net.simplify()
     return net.smoothed()
 
@@ -30,12 +31,12 @@ def below(course):
     return replace(course, road=replace(course.road, points=course.points, width=max(course.road.width - 2 * HIDDEN, 1.0)))
 
 
-def carve(land, surface, lines):
+def carve(land, surface, lines, progress=nothing):
     """Cuts the ground down to every ribbon, with a bank beside it. So none can come through one, however close
     another lies above it. Not where there is water, whose height is `surface`, unless that would come through too: then
     it goes on below the road. Returns both."""
     lower, dry = land.copy(), np.zeros(land.shape, bool)
-    for _, line in lines:
+    for _, line in counted(lines, progress, "roads"):
         for (ax, h, ay, wide, tilt), (bx, k, by, _, _) in zip(line[:-1], line[1:]):
             a, b, half = np.array((ax, ay)), np.array((bx, by)), wide + TEXEL * 0.75
             reach = half + BANK_REACH
