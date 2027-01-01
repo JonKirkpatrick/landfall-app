@@ -19,6 +19,7 @@ NOT_WATER = {"wastewater", "fountain", "moat_dry"}
 class Shape:
     rings: list          # Lists of rings, the first of each around the others, which are holes
     tags: dict
+    id: str = ""         # Such as way/39248805
 
     @property
     def area(self):
@@ -89,7 +90,8 @@ def read(recipe, path):
             if not rings or not any(near(piece[0]) for piece in rings):
                 continue
             flowing = tags.get("water") in FLOWING or tags.get("waterway") == "riverbank"
-            (found.buildings if building else found.rivers if flowing else found.lakes).append(Shape(rings, tags))
+            (found.buildings if building else found.rivers if flowing else found.lakes).append(
+                Shape(rings, tags, f"{'way' if thing.from_way() else 'relation'}/{thing.orig_id()}"))
     return found
 
 

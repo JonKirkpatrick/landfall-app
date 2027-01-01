@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "landfall"
-version = "0.2.1"
+version = "0.3.0"
 description = "Turns open map data into regions for Initial Conditions"
 readme = "README.md"
 license = "MIT"

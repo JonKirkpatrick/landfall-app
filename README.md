@@ -27,7 +27,7 @@ The game builds its locations with `landfall build`, so these must stay as they 
 - Each step is a line of its own, printed at once when it begins. Progress begins with two spaces, such as `  1,200 of 41,701 roads`.
 - The last line begins with `Written to`, and the program ends with 0.
 - If something goes wrong, the last line on standard error says what, and the program ends with 1.
-- `landfall version` has the lines `landfall 0.2.1` and `region format 1`: its own version, and that of the files it writes. The game only uses a Landfall whose region format it knows.
+- `landfall version` has the lines `landfall 0.3.0` and `region format 1`: its own version, and that of the files it writes. The game only uses a Landfall whose region format it knows.
 
 ## Recipes
 
@@ -37,6 +37,7 @@ What to build is in a recipe, a small file. The map writes one for each region. 
 
 - **Height:** Copernicus GLO-30, from its public bucket on AWS. It has no files for degrees with only sea, and none for Armenia, Azerbaijan and some land around them, which cannot be built.
 - **Roads:** OpenStreetMap, through the Overpass API. Lakes, rivers and buildings come along with them. Overpass is a shared service for small areas, so each region is only asked for once.
+- **Landmarks:** buildings come with the roads. Bridges, lighthouses, monuments and the like are asked for on their own.
 - **What covers the land:** OpenStreetMap too, asked for on its own. Some regions are mapped thoroughly and others hardly at all.
 - **Where the sea is:** the water mask that belongs to Copernicus GLO-30. Some harbours and inlets are rivers there, so any water that lies at 0 m and joins the sea counts as sea.
 - **Depth of the sea:** the global mosaic of NOAA. It is coarse, and near St. John's it knows nothing of the harbour.
@@ -48,7 +49,7 @@ The map is served only to this computer, and other sites open in a browser canno
 ## How the land is made
 
 1. **Buildings** are taken out. Copernicus measured the tops of things, so they show up as wide bumps. Ground is only lowered where it stands out, and never by more than the building there explains.
-2. **Landmarks** get level ground: buildings that OpenStreetMap links to Wikipedia or Wikidata, historic ones, museums, cathedrals and the like. Name others under `landmarks` in the recipe.
+2. **Landmarks** get level ground: buildings that OpenStreetMap links to Wikipedia or Wikidata, historic ones, museums, cathedrals and the like. Name others under `landmarks` in the recipe. Those that have a name are also listed, with bridges, lighthouses, monuments, castles, towers and works of art. Lighthouses, monuments and castles count if they have a name, and the others if they are in Wikidata as well, so the better a place is mapped, the more there are. `landmarks.py` has the rules.
 3. **The sea** gets a bed. Low land runs out into it, and cliffs stay. Near the shore it falls as gently as the game's waves expect, and further out it follows the known depths. Where nothing is known, as in harbours, it goes down to 16 m.
 4. **Lakes** get a bed that is deepest far from the shore, and more so in large lakes. Their real depth is not known.
 5. **Rivers and streams** are cut into the land. Their water only ever runs down, except into a lake that is known to be higher. Where the land is more than 8 m above it, it runs underground.
@@ -72,6 +73,7 @@ The game's [docs/region-format.md](https://github.com/JonKirkpatrick/initial-con
 - Roads are finer: 513×513 texels of 2 m, of which the last row and column are the first of the next tile. Each has two bytes. The first is the distance to the edge of the nearest road, from 0 for 8 m inside it to 255 for 8 m or more outside. The second is 255 if that road is paved, and 0 if not. The game's `src/environment/Roads.h` and `bin/shaders/common/roads.glsl` read them, and must agree with `src/landfall/terrain/roads.py`.
 - The width of a road for cars depends on its kind, and on whether it has four lanes or more. Long tunnels, driveways, aisles of car parks and pavements are left out.
 - `RIBN` lists the roads and their bridges: whether each is paved, and points as x, height, z, half the width, and how much it rises per metre to its right, all in metres from the first tile. Those that end in the same place meet there. The `ROAD` tiles hold only those on the ground, a metre narrower at each edge, so that the ribbons hide them.
+- `LMRK` lists the landmarks, the most important first: what each is called, where it is, and its outline. How it looks is not known here. Regions without any have no such part.
 
 The whole region is worked out as one piece and cut up at the end, so tiles always fit together.
 
