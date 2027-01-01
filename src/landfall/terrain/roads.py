@@ -72,6 +72,7 @@ class Road:
     layer: int = 0      # Which one is on top where two cross
     kind: str = ""      # As OpenStreetMap calls it
     oneway: bool = False  # Only from the first point to the last
+    round: bool = False   # Part of a roundabout
 
 
 def width_of(tags):
@@ -122,7 +123,8 @@ def read(recipe, path):
             tunnels += [len(roads)] * in_tunnel
             roads.append(Road([n.ref for n in nodes], points, width * recipe.width_scale, is_paved(tags),
                               KINDS[tags["highway"]][2], tags.get("bridge", "no") != "no", tags.get("name", ""),
-                              layer_of(tags), tags["highway"], oneway in ("yes", "true", "1", "-1", "reverse")))
+                              layer_of(tags), tags["highway"], oneway in ("yes", "true", "1", "-1", "reverse"),
+                              tags.get("junction") in ("roundabout", "circular")))
     return bridge_over(roads, [roads[n] for n in tunnels])
 
 

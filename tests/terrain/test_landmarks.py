@@ -136,3 +136,15 @@ def test_they_go_into_the_region_and_stay_there(tmp_path):
     assert json.loads(regionfile.Region(path).read("LMRK")) == {"landmarks": [one]} and tileset.Tileset(path).landmarks == [one]
     path = tileset.write(recipe, channels, tmp_path)
     assert regionfile.Region(path).read("LMRK") is None and tileset.Tileset(path).landmarks == []
+
+
+@pytest.mark.parametrize("angle", [0, 20, -35])
+def test_roads_are_told_where_landmarks_stand(listed, angle):
+    a = np.radians(angle)
+    corners = [(500 + x * np.cos(a) - y * np.sin(a), 400 - x * np.sin(a) - y * np.cos(a)) for x, y in ((-30, -10), (30, -10), (30, 10), (-30, 25))]
+    drawn = Map()
+    drawn.way(*corners, corners[0], building="yes", historic="yes", name="Mill")
+    drawn.box(100, 100, 50, 10, man_made="bridge", wikidata="Q2", name="Bridge")
+    (outline,) = landmarks.outlines(region(), listed(drawn))
+    shift = np.array(region().grid) - region().corner
+    assert all(min(np.hypot(*(p + shift - c)) for c in corners) < .3 for p in outline)
