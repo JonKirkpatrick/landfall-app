@@ -27,7 +27,7 @@ The game builds its locations with `landfall build`, so these must stay as they 
 - Each step is a line of its own, printed at once. Progress begins with two spaces.
 - The last line begins with `Written to`, and the program ends with 0.
 - If something goes wrong, the last line on standard error says what, and the program ends with 1.
-- `landfall version` has a line `region format 1`: the version of the files it writes.
+- `landfall version` has the lines `landfall 0.2.0` and `region format 1`: its own version, and that of the files it writes. The game only uses a Landfall whose region format it knows.
 
 ## Recipes
 
@@ -97,7 +97,7 @@ python scripts/package.py      # makes dist/linux/landfall or dist/macos/Landfal
 
 `src/landfall/terrain` and its tests are left out of Ruff, so that they can be compared with the first Landfall. [ARCHITECTURE.md](ARCHITECTURE.md) says how the parts fit together.
 
-The workflow **Package** builds the application for Linux and for both kinds of Mac, and makes a small region with each. For a tag such as `v0.2.0` it also puts them into a draft release. They aren't signed by a registered developer, so macOS warns about those that come from a browser. On Linux the window needs GTK 3 and WebKit2GTK 4.1 from the system; building without a window needs neither. It runs on Ubuntu 24.04 and newer, or whatever is as recent.
+The workflow **Package** builds the application for Linux and for both kinds of Mac, and makes a small region with each. For a tag such as `v0.2.0` it also puts them into a draft release, which somebody has to publish. The game downloads the newest release by the names of its files, such as `landfall-macos-arm64.zip` and the `.sha256` beside it, so those must stay as they are. They aren't signed by a registered developer, so macOS warns about those that come from a browser. On Linux the window needs GTK 3 and WebKit2GTK 4.1 from the system; building without a window needs neither. It runs on Ubuntu 24.04 and newer, or whatever is as recent.
 
 ## Credits
 

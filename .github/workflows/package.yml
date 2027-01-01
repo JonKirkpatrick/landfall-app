@@ -56,8 +56,8 @@ jobs:
       - name: Put it into one file
         id: archive
         run: |
-          version=$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")
-          file="landfall-$version-${{ matrix.name }}"
+          # Without a version, so that the newest release always has the same address. The game downloads from there
+          file="landfall-${{ matrix.name }}"
           mkdir out
           if [ "$RUNNER_OS" = macOS ]; then
             file="$file.zip"
