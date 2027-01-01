@@ -30,4 +30,6 @@ Landfall comes from the [Bedrock](https://github.com/JonKirkpatrick/bedrock) tem
 
 `scripts/package.py` has PyInstaller make a folder on Linux and an application on a Mac. `collect` under `[tool.bedrock.packaging]` in `pyproject.toml` names packages that PyInstaller has to take along whole. Bedrock didn't have that setting. Without `attr`, `osmium` and `rasterio` in it, the packaged Landfall doesn't start.
 
+On Linux the window uses WebKit from the system. Whatever libraries that loads are left out of the package, see `libraries_of_webkit`: older copies would be loaded first, and a newer WebKit fails with them. So the package is made on the oldest system it should run on.
+
 The `BEDROCK_` variables in `config.py` set the size of the window and the time limits.

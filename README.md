@@ -97,7 +97,7 @@ python scripts/package.py      # makes dist/linux/landfall or dist/macos/Landfal
 
 `src/landfall/terrain` and its tests are left out of Ruff, so that they can be compared with the first Landfall. [ARCHITECTURE.md](ARCHITECTURE.md) says how the parts fit together.
 
-The workflow **Package** builds the application for Linux and for both kinds of Mac, and makes a small region with each. For a tag such as `v0.2.0` it also puts them into a draft release. They aren't signed by a registered developer, so macOS warns about those that come from a browser. On Linux the window needs GTK 3 and WebKit2GTK 4.1 from the system; building without a window needs nothing.
+The workflow **Package** builds the application for Linux and for both kinds of Mac, and makes a small region with each. For a tag such as `v0.2.0` it also puts them into a draft release. They aren't signed by a registered developer, so macOS warns about those that come from a browser. On Linux the window needs GTK 3 and WebKit2GTK 4.1 from the system; building without a window needs neither. It runs on Ubuntu 24.04 and newer, or whatever is as recent.
 
 ## Credits
 

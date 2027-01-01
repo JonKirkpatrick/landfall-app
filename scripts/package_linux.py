@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 import json
 import platform
+import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Sequence
 from dataclasses import dataclass
 from importlib.util import find_spec
 from pathlib import Path
@@ -61,6 +63,20 @@ def linux_build_plan(config: PackageConfig) -> LinuxBuildPlan:
     )
 
 
+def libraries_of_webkit() -> list[str]:
+    """Names of the system libraries that WebKit loads.
+
+    WebKit comes from the system that Landfall runs on. Older copies of these, taken along from the system it was
+    packaged on, would be loaded first, and a newer WebKit doesn't work with them.
+    """
+    listed = subprocess.run(["ldconfig", "-p"], capture_output=True, check=True, text=True).stdout
+    paths = re.findall(r"libwebkit2gtk-4\.1\.so\.0 .*=> (\S+)", listed)
+    if not paths:
+        raise RuntimeError("WebKit2GTK 4.1 is not among the system's libraries")
+    needed = subprocess.run(["ldd", paths[0]], capture_output=True, check=True, text=True).stdout
+    return sorted(set(re.findall(r"^\s*(\S+) => /", needed, re.MULTILINE)))
+
+
 def check_linux_prerequisites() -> dict[str, str]:
     """Check the GTK/WebKitGTK Python bindings required by PyWebView."""
     if sys.platform != "linux":
@@ -89,7 +105,7 @@ def check_linux_prerequisites() -> dict[str, str]:
     }
 
 
-def render_spec(config: PackageConfig, entry_path: Path) -> str:
+def render_spec(config: PackageConfig, entry_path: Path, left_out: Sequence[str] = ()) -> str:
     """Render the one-directory Linux PyInstaller specification."""
     return f"""# Generated for the Bedrock Stage 6 Linux proof.
 from PyInstaller.utils.hooks import collect_all
@@ -115,6 +131,9 @@ analysis = Analysis(
         }},
     }},
 )
+# WebKit brings these, from the system that the application runs on
+left_out = {sorted(left_out)!r}
+analysis.binaries = [found for found in analysis.binaries if found[0] not in left_out]
 pyz = PYZ(analysis.pure)
 executable = EXE(
     pyz,
@@ -133,11 +152,11 @@ collection = COLLECT(
 """
 
 
-def _write_build_inputs(plan: LinuxBuildPlan) -> None:
+def _write_build_inputs(plan: LinuxBuildPlan, left_out: Sequence[str] = ()) -> None:
     plan.entry_path.parent.mkdir(parents=True, exist_ok=True)
     plan.entry_path.write_text(render_entry(plan.config), encoding="utf-8")
     plan.spec_path.write_text(
-        render_spec(plan.config, plan.entry_path),
+        render_spec(plan.config, plan.entry_path, left_out),
         encoding="utf-8",
     )
 
@@ -199,7 +218,7 @@ def package(
     if find_spec("PyInstaller") is None:
         raise RuntimeError('PyInstaller is missing; install with `pip install -e ".[packaging]"`')
     prerequisites = check_linux_prerequisites()
-    _write_build_inputs(plan)
+    _write_build_inputs(plan, libraries_of_webkit())
     subprocess.run(plan.command, cwd=config.root, check=True)
     verify_bundle(plan)
     if archive:

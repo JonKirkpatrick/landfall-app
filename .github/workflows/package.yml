@@ -86,6 +86,13 @@ jobs:
           $alone "$app" build "$GITHUB_WORKSPACE/recipes/trinity.toml" --out "$PWD/regions"
           test -s regions/Trinity.region
 
+      - name: Build it on a system without GTK and WebKit too
+        if: runner.os == 'Linux'
+        run: |
+          docker run --rm -v "$RUNNER_TEMP/elsewhere:/it" -v "$GITHUB_WORKSPACE/recipes:/recipes:ro" ubuntu:24.04 sh -c \
+            "apt-get update -q && apt-get install -qy libexpat1 libffi8 >/dev/null \
+             && /it/landfall/landfall build /recipes/trinity.toml --cache /it/home/.cache/Landfall --out /tmp/regions"
+
       - name: Keep the result
         uses: actions/upload-artifact@v7.0.2
         with:

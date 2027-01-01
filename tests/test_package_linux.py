@@ -1,5 +1,6 @@
 import json
 import shutil
+import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -7,6 +8,7 @@ from zipfile import ZipFile
 
 import pytest
 
+from scripts import package_linux
 from scripts.package_common import load_config
 from scripts.package_linux import (
     check_linux_prerequisites,
@@ -161,3 +163,25 @@ def test_prerequisite_check_reports_available_native_dependencies(monkeypatch):
         "gtk": "3.24",
         "webkit2": "2.52",
     }
+
+
+def test_leaves_out_what_webkit_brings(monkeypatch):
+    answers = {
+        "ldconfig": "\tlibwebkit2gtk-4.1.so.0 (libc6,x86-64) => /usr/lib/libwebkit2gtk-4.1.so.0\n",
+        "ldd": "\tlinux-vdso.so.1 (0x0)\n\tlibglib-2.0.so.0 => /usr/lib/libglib-2.0.so.0 (0x0)\n"
+        "\tlibz.so.1 => /usr/lib/libz.so.1 (0x0)\n",
+    }
+    monkeypatch.setattr(
+        package_linux.subprocess,
+        "run",
+        lambda command, **_: subprocess.CompletedProcess(command, 0, answers[command[0]], ""),
+    )
+    left_out = package_linux.libraries_of_webkit()
+    assert left_out == ["libglib-2.0.so.0", "libz.so.1"]
+    spec = render_spec(load_config(), Path("entry.py"), left_out)
+    compile(spec, "spec", "exec")
+    assert "'libglib-2.0.so.0'" in spec
+
+    answers["ldconfig"] = ""
+    with pytest.raises(RuntimeError, match="WebKit2GTK"):
+        package_linux.libraries_of_webkit()
