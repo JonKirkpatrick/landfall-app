@@ -109,6 +109,18 @@ def read(recipe, path, built, roads):
     return [described(recipe, f) for f in chosen(found)[:MOST]]
 
 
+def outlines(recipe, listed):
+    """The outlines of those that read() lists, as the roads count: in metres from the first texel's corner. No bridges, as
+    roads run over them."""
+    shift, found = np.array(recipe.grid) - recipe.corner, []
+    for about in listed:
+        if "outline" in about and about["kind"] != "bridge":
+            cos, sin = math.cos(math.radians(about["turned"])), math.sin(math.radians(about["turned"]))
+            north = np.array(about["outline"]) @ np.array([[cos, sin], [-sin, cos]])
+            found.append(north * [1, -1] + about["at"] - shift)
+    return found
+
+
 def joined(lines):
     """A bridge is often in pieces, and has one line for each direction. This leaves the longest line of each."""
     bridges = {}

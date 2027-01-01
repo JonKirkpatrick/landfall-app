@@ -14,6 +14,7 @@ from scipy.spatial import cKDTree
 
 from .progress import counted, nothing
 from .roads import LANE, Road
+from .standing import CLEAR, Standing
 
 STEP = 8.0         # Metres between points
 WIDER = 1.25
@@ -45,6 +46,7 @@ TIGHT = 14.0       # Metres between their edges below which they always do
 CLUSTER = 45.0     # unless it would reach further than this
 LOOP = 200.0       # Metres round a loop that is not worth having
 SLIP_LOOP = 400.0  # The same if one side is a slip road
+DETOUR = 450.0     # And if that side is too short a link between two roads that must stay where they are
 STEEP = 0.15       # Metres per metre, from which a loop loses a side instead of shrinking to a point
 FORK = 45.0        # Metres in which two roads that part must be clear of each other
 APART = 2.0        # Metres between their edges then
@@ -54,6 +56,10 @@ SIDE = 30.0        # Metres that they must do so for
 ALONE = 500.0      # Metres of road that lead nowhere else and are left out
 REACH = 12.0       # Metres from an end that leads nowhere to the edge of a road that it then joins
 SHIFT = 60.0       # Metres of road that give way when its end moves
+PULL = 12.0        # Metres to the side that a main road may move when junctions become one
+INTO = 1.0         # Metres that a road may reach further into a landmark then. What is left is put right at the end
+ASIDE = 3.0        # Metres to each side of what stands in the way along which a road is pushed aside
+PUSHES = 12        # Times that it is tried
 ROUNDS = 12        # Each can make new small things that the next one clears up
 
 
@@ -162,8 +168,9 @@ class Boxes:
 
 
 class Network:
-    def __init__(self, roads, ground, progress=nothing):
+    def __init__(self, roads, ground, progress=nothing, landmarks=()):
         self.roads, self.ground, self.progress = roads, ground, progress
+        self.standing = Standing(landmarks, [r.points for r in roads])
         self.round = ""  # In words, for whoever waits
         self.widths = [width_of(r) for r in roads]
         self.places, self.edges, self.at = {}, {}, defaultdict(set)
@@ -464,27 +471,78 @@ class Network:
             if edge.length < (LOOP if edge.a == edge.b else SHORTEST if ends[0] == 1 and ends[1] > 1 else 0):
                 self.remove(number)
 
+    def places_for(self, nodes):
+        """Where junctions may become one, the best place first: always on the road that matters most."""
+        ranks = [sorted((self.rank(self.edges[e]) for e in self.at[n]), reverse=True)[:2] for n in nodes]
+        best = np.array([self.places[n] for n, r in zip(nodes, ranks) if r == max(ranks)])
+        centre = np.mean([self.places[n] for n in nodes], axis=0)
+        best = best[np.argsort(np.hypot(*(best - centre).T), kind="stable")]
+        return [*best] if len(best) < len(nodes) else [centre, *best]
+
+    def mains(self, node):
+        """The main roads that go on through a junction, each as a pair of edges seen from there: the same
+        street on both sides, and not round a roundabout."""
+        arms = [self.edges[e].seen_from(node) for e in self.at[node] if self.edges[e].a != self.edges[e].b]
+        ways = [arm.points[min(3, len(arm.points) - 1)] for arm in arms]
+        roads = [self.main_road(arm) for arm in arms]
+        return [(arms[i], arms[j]) for i, j in onwards(self.places[node], ways, [self.rank(a) for a in arms])
+                if min(self.rank(arms[i]), self.rank(arms[j])) >= 3 and roads[i].name == roads[j].name and not (roads[i].round or roads[j].round)]
+
+    def place_for(self, nodes):
+        """Where junctions can become one without harm, or None."""
+        return next((place for place in self.places_for(list(nodes)) if self.may_merge(nodes, place)), None)
+
+    def reach(self, edge, place):
+        """How far the junction would reach that the ends of a road become. A place that is not the best must be near both."""
+        if np.array_equal(place, self.places_for([edge.a, edge.b])[0]):
+            return edge.length / 2 + max(self.size.get(edge.a, 0), self.size.get(edge.b, 0))
+        return max(np.hypot(*(self.places[n] - place)) + self.size.get(n, 0) for n in (edge.a, edge.b))
+
+    def may_merge(self, nodes, middle):
+        """Not if that pulls a main road off its course, or any road onto a landmark."""
+        for node in nodes:
+            for pair in self.mains(node):
+                outer = [arm for arm in pair if arm.b not in nodes]
+                if len(outer) == 1:  # It may go on straight to there, as into a roundabout
+                    points = outer[0].points
+                    way = points[0] - points[min(3, len(points) - 1)]
+                    outer = [np.vstack([points[0] + way / max(np.hypot(*way), 1e-6) * LOOP, points])]
+                else:
+                    outer = [arm.points for arm in outer]
+                if outer and min(to_line(middle[None], line)[0][0] for line in outer) > PULL:
+                    return False
+        if not self.standing.near(np.array([self.places[n] for n in nodes]), SHIFT + WIDEST):
+            return True
+        for number in {e for n in nodes for e in self.at[n]}:
+            edge = self.edges[number]
+            if edge.a in nodes and edge.b in nodes and edge.length < LOOP:
+                continue
+            half = self.width(edge) / 2
+            if self.standing.overlap(self.pulled(edge, nodes, middle).points, half) > max(self.standing.overlap(edge.points, half), 0) + INTO:
+                return False
+        return True
+
+    def pulled(self, edge, nodes, middle):
+        """An edge whose ends move to where junctions become one."""
+        edge = edge.evened()
+        points, along = edge.points.copy(), edge.along
+        for is_in, away, k in (edge.a in nodes, along, 0), (edge.b in nodes, along[-1] - along, -1):
+            if is_in:
+                points += np.clip(1 - away / min(SHIFT, max(edge.length, 1)), 0, 1)[:, None] * (middle - edge.points[k])
+        return Edge(nodes[0] if edge.a in nodes else edge.a, nodes[0] if edge.b in nodes else edge.b, points, edge.source, edge.sense)
+
     def merge(self, nodes, middle=None):
-        """Makes one junction of several, on the road that matters most. What ran between them is gone if it was short."""
+        """Makes one junction of several. What ran between them is gone if it was short."""
         nodes = list(nodes)
         if middle is None:
-            ranks = [sorted((self.rank(self.edges[e]) for e in self.at[n]), reverse=True)[:2] for n in nodes]
-            best = np.array([self.places[n] for n, r in zip(nodes, ranks) if r == max(ranks)])
-            centre = np.mean([self.places[n] for n in nodes], axis=0)
-            middle = best[np.hypot(*(best - centre).T).argmin()] if len(best) < len(nodes) else centre
+            middle = self.places_for(nodes)[0]
         here = nodes[0]
         self.size[here] = max(np.hypot(*(self.places[n] - middle)) + self.size.get(n, 0) for n in nodes)
         for number in {e for n in nodes for e in self.at[n]}:
             edge = self.remove(number)
-            inside = [n in nodes for n in (edge.a, edge.b)]
-            if all(inside) and edge.length < LOOP:
+            if edge.a in nodes and edge.b in nodes and edge.length < LOOP:
                 continue
-            edge = edge.evened()
-            points, along = edge.points.copy(), edge.along
-            for is_in, away, k in (inside[0], along, 0), (inside[1], along[-1] - along, -1):
-                if is_in:
-                    points += np.clip(1 - away / min(SHIFT, max(edge.length, 1)), 0, 1)[:, None] * (middle - edge.points[k])
-            self.add(Edge(here if inside[0] else edge.a, here if inside[1] else edge.b, points, edge.source, edge.sense))
+            self.add(self.pulled(edge, nodes, middle))
         self.places[here] = middle
 
     def shrink(self):
@@ -495,19 +553,25 @@ class Network:
             widest = [max(self.width(self.edges[e]) for e in self.at[n]) / 2 for n in (edge.a, edge.b)]
             if edge.length > CLOSE + CLOSER * sum(widest):
                 continue
+            if (place := self.place_for([edge.a, edge.b])) is None:
+                # Too short for two junctions. It is not missed if there is another way, and no main road goes on along it
+                if (not any(edge.a in (arm.b for arm in pair) for pair in self.mains(edge.b)) and not any(edge.b in (arm.b for arm in pair) for pair in self.mains(edge.a))
+                        and self.way_round(number, DETOUR)):
+                    self.remove(number)
+                continue
             if edge.length < TIGHT + sum(widest):  # No room for both, whatever the land is like
-                self.merge([edge.a, edge.b])
-            elif edge.length / 2 + max(self.size.get(edge.a, 0), self.size.get(edge.b, 0)) < CLUSTER and self.slope(edge) < STEEP:
-                self.merge([edge.a, edge.b])
+                self.merge([edge.a, edge.b], place)
+            elif self.reach(edge, place) < CLUSTER and self.slope(edge) < STEEP:
+                self.merge([edge.a, edge.b], place)
 
     def slope(self, edge):
         low, high = self.ground(edge.points[[0, -1]])
         return abs(high - low) / max(edge.length, 1)
 
-    def way_round(self, number):
+    def way_round(self, number, most=None):
         """The edges of the shortest other way from one end of an edge to the other, if the loop is small."""
         edge = self.edges[number]
-        most = SLIP_LOOP if self.rank(edge) == 1 else LOOP
+        most = most or (SLIP_LOOP if self.rank(edge) == 1 else LOOP)
         queue, seen = [(0.0, 0, edge.a, ())], set()
         while queue:
             far, _, node, path = heappop(queue)
@@ -538,8 +602,21 @@ class Network:
                 self.remove(max((e for e, r in zip(sides, ranks) if r == min(ranks)), key=lambda e: self.edges[e].length))
             elif self.slope(self.edges[steepest]) > STEEP:
                 self.remove(steepest)
+            elif (place := self.place_for(nodes := sorted({n for e in sides for n in (self.edges[e].a, self.edges[e].b)}, key=str))) is not None:
+                self.merge(nodes, place)
             else:
-                self.merge({n for e in sides for n in (self.edges[e].a, self.edges[e].b)})
+                self.remove(self.least(sides))
+
+    def least(self, sides):
+        """The side of a loop that is missed least: one from which no road goes straight on, and then the longest."""
+        def goes_on(number):
+            found = 0
+            for node in (self.edges[number].a, self.edges[number].b):
+                around = [e for e in self.at[node] if self.edges[e].a != self.edges[e].b]
+                ways = [self.edges[e].seen_from(node).points[min(3, len(self.edges[e].points) - 1)] for e in around]
+                found += any(number in (around[i], around[j]) for i, j in onwards(self.places[node], ways, [self.rank(self.edges[e]) for e in around]))
+            return found
+        return min(sides, key=lambda e: (goes_on(e), self.weight(self.edges[e])[:2], -self.edges[e].length))
 
     def part_forks(self):
         """Where two roads part so slowly that they lie on each other, the lesser one leaves later."""
@@ -689,6 +766,7 @@ class Network:
                                (np.tile(row, 3), np.concatenate([a, b, c]))), (len(a), len(places)))
             system = bend.T @ bend + csr_matrix((weight, (np.arange(len(places)),) * 2), (len(places),) * 2)
             smooth = splu(system.tocsc()).solve(weight[:, None] * places)
+            smooth = self.past_landmarks(chains, smooth, places, weight, bend)
         found = []
         for chain, source in chains:
             start = 0
@@ -700,6 +778,53 @@ class Network:
                                       (old.even or PATH_EVEN) * EVENER, old.bridge, old.name, old.layer))
                     start = end
         return found
+
+
+    def past_landmarks(self, chains, smooth, places, weight, bend):
+        """Pushes smooth roads aside until they are clear of landmarks, and smooths them again."""
+        close = [(chain, source, one) for chain, source in chains for one in self.standing.near(smooth[chain], WIDEST)]
+        if not close:
+            return smooth
+        places, weight = places.copy(), weight.copy()
+        for _ in range(PUSHES):
+            push = np.zeros_like(places)
+            for chain, source, one in close:
+                half = np.array([self.widths[s] for s in source]) / 2
+                half = np.maximum(np.concatenate([half[:1], half]), np.concatenate([half, half[-1:]]))
+                move = aside(smooth[chain], half + CLEAR, one)
+                far = np.hypot(*move.T)
+                side = move / np.maximum(far, 1e-6)[:, None]
+                push[chain] += np.maximum(far - (push[chain] * side).sum(1), 0)[:, None] * side  # What others don't do already
+            moved = np.hypot(*push.T) > 0.05
+            if not moved.any():
+                break
+            fresh = moved & (weight < 20 * STEP)
+            places[fresh] = smooth[fresh]
+            places[moved] += push[moved]  # Further each time, as smoothing takes some of it back
+            weight[moved] = np.maximum(weight[moved], 20 * STEP)
+            system = bend.T @ bend + csr_matrix((weight, (np.arange(len(places)),) * 2), (len(places),) * 2)
+            smooth = splu(system.tocsc()).solve(weight[:, None] * places)
+        return smooth
+
+
+def aside(line, room, landmark):
+    """How far each point of a line has to move to leave so much room beside a landmark: all to the same side of it."""
+    move = np.zeros_like(line)
+    near = np.flatnonzero(landmark.depth(line) > -room - STEP)
+    if not len(near):
+        return move
+    run = line[max(near[0] - 1, 0):near[-1] + 2]
+    way = run[-1] - run[0]
+    way = way / max(np.hypot(*way), 1e-6)
+    right = np.array([-way[1], way[0]])
+    middle = run[np.hypot(*(run - landmark.middle).T).argmin()]
+    side = right if (middle - landmark.middle) @ right >= 0 else -right
+    along, out = landmark.edge @ way, landmark.edge @ side
+    for k in near:
+        beside = np.abs(along - line[k] @ way) < STEP / 2 + ASIDE
+        if beside.any():
+            move[k] = max(out[beside].max() + room[k] - line[k] @ side, 0) * side
+    return move
 
 
 def even_out(widths, far):

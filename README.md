@@ -27,7 +27,7 @@ The game builds its locations with `landfall build`, so these must stay as they 
 - Each step is a line of its own, printed at once when it begins. Progress begins with two spaces, such as `  1,200 of 41,701 roads`.
 - The last line begins with `Written to`, and the program ends with 0.
 - If something goes wrong, the last line on standard error says what, and the program ends with 1.
-- `landfall version` has the lines `landfall 0.3.0` and `region format 1`: its own version, and that of the files it writes. The game only uses a Landfall whose region format it knows.
+- `landfall version` has the lines `landfall 0.3.1` and `region format 1`: its own version, and that of the files it writes. The game only uses a Landfall whose region format it knows.
 
 ## Recipes
 
@@ -53,7 +53,7 @@ The map is served only to this computer, and other sites open in a browser canno
 3. **The sea** gets a bed. Low land runs out into it, and cliffs stay. Near the shore it falls as gently as the game's waves expect, and further out it follows the known depths. Where nothing is known, as in harbours, it goes down to 16 m.
 4. **Lakes** get a bed that is deepest far from the shore, and more so in large lakes. Their real depth is not known.
 5. **Rivers and streams** are cut into the land. Their water only ever runs down, except into a lake that is known to be higher. Where the land is more than 8 m above it, it runs underground.
-6. **Roads** become thick, smooth ribbons, like those of a toy, rather than exact copies. What is minor or very short is left out. The two halves of a divided road become one, every kind of road has one width, and tangles of islands and short links become plain junctions. A slip road leaves the main road at one place and stays level with it until the two are clear of each other. Where one road crosses another, both give way until there is 5.5 m between them. The land is then cut or raised to meet them. Short bridges over a stream become a bank, and short tunnels become open road, with a bridge for whatever crosses it.
+6. **Roads** become thick, smooth ribbons, like those of a toy, rather than exact copies. What is minor or very short is left out. The two halves of a divided road become one, every kind of road has one width, and tangles of islands and short links become plain junctions, unless that would pull a main street off its course: then a link that is too short is left out. Roads keep clear of landmarks that they don't run through in truth: they are pushed aside, and a small loop around one loses a side instead of becoming a point. A slip road leaves the main road at one place and stays level with it until the two are clear of each other. Where one road crosses another, both give way until there is 5.5 m between them. The land is then cut or raised to meet them. Short bridges over a stream become a bank, and short tunnels become open road, with a bridge for whatever crosses it.
 7. **What covers the land** is drawn from the woods, marshes, fields, towns and so on in OpenStreetMap, small ones on top of large ones. Where nobody has mapped any, the tiles say so, and the game decides by itself what grows there.
 
 Heights are metres above the sea, in the tiles as in the game: the coast lies where it really is. The game's sea covers everything below 0, so land that is lower than the sea, as behind dikes, is raised to just above it.

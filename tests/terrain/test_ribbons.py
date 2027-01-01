@@ -5,6 +5,7 @@ import numpy as np
 from landfall.terrain import network, ribbons, roads, water
 from landfall.terrain.recipe import TEXEL
 from landfall.terrain.roads import Course, Road
+from landfall.terrain.standing import Landmark, dense
 
 
 def road(nodes, points, width=7.0, even=15, **more):
@@ -173,3 +174,98 @@ def test_the_network_keeps_far_places_connected():
     net = network.Network(grid, lambda p: np.zeros(len(p)))
     net.simplify()
     assert len(net.edges) == 24 - 4 and all(net.degree(n) != 2 for n in net.at if net.at[n])
+
+
+def reaches_into(ring, soft):
+    """How many metres the roads reach into a landmark, at most."""
+    return max(Landmark(ring).depth(dense(r.points)).max() + r.width / 2 for r in soft)
+
+
+def box(left, top, right, bottom):
+    return np.array([(left, top), (right, top), (right, bottom), (left, bottom)], float)
+
+
+def test_a_main_street_keeps_its_course_beside_a_junction():
+    # As at Water Street in St. John's: slip roads between two main roads, in a loop that is not worth having
+    water = road([1, 2, 3, 4], [(0, -500), (0, -30), (0, 30), (0, 500)], 15, 35, kind="primary", name="Water Street")
+    other = road([5, 6, 7], [(-70, -500), (-70, 0), (-70, 500)], 15, 40, kind="motorway", name="Highway")
+    slips = [road([6, 2], [(-70, 0), (0, -30)], 6, 25, kind="primary_link"), road([6, 3], [(-70, 0), (0, 30)], 6, 25, kind="primary_link"),
+             road([2, 9, 3], [(0, -30), (-25, 0), (0, 30)], 6, 25, kind="primary_link")]
+    soft = ribbons.soften([water, other, *slips])
+    street = np.vstack([r.points for r in soft if r.name == "Water Street"])
+    assert np.abs(street[:, 0]).max() < 3 and np.ptp(street[:, 1]) > 990
+
+
+def test_a_link_too_short_between_two_main_roads_is_left_out():
+    # Hutchings Street, with the slip road beside it as another way
+    water = road([1, 2, 3, 4], [(0, -500), (0, 0), (0, 130), (0, 500)], 15, 35, kind="primary", name="Water Street")
+    other = road([5, 6, 7, 8], [(-60, -500), (-60, 0), (-60, 130), (-60, 500)], 15, 40, kind="motorway", name="Highway")
+    link = road([6, 2], [(-60, 0), (0, 0)], 7, 25, kind="residential", name="Hutchings Street")
+    slip = road([7, 3], [(-60, 130), (0, 130)], 6, 25, kind="primary_link")
+    soft = ribbons.soften([water, other, link, slip])
+    for name, x in ("Water Street", 0), ("Highway", -60):
+        assert np.abs(np.vstack([r.points for r in soft if r.name == name])[:, 0] - x).max() < 3
+    assert sum(np.ptp(r.points[:, 0]) > 30 for r in soft) == 1  # One way across is enough
+
+
+def test_a_street_goes_straight_across_a_main_road():
+    # As at Torbay Road: a slip road in every corner must not make two junctions of one
+    main = road([1, 2, 3, 4, 5], [(0, -500), (0, -40), (0, 0), (0, 40), (0, 500)], 15, 35, kind="primary", name="Torbay Road")
+    street = road([6, 7, 3, 8, 9], [(-500, 0), (-40, 0), (0, 0), (40, 0), (500, 0)], 8, 25, kind="secondary", name="Newfoundland Drive")
+    slips = [road([a, b], [p, q], 6, 25, kind="primary_link", oneway=True)
+             for a, p, b, q in ((2, (0, -40), 8, (40, 0)), (8, (40, 0), 4, (0, 40)), (4, (0, 40), 7, (-40, 0)), (7, (-40, 0), 2, (0, -40)))]
+    lines = lines_of([main, street, *slips])
+    (arms,) = meetings(lines).values()
+    assert len(lines) == 4 and len(arms) == 4
+    assert max(min(np.abs(line[:, 0]).max(), np.abs(line[:, 2]).max()) for _, line in lines) < 2
+
+
+def test_side_streets_are_not_bent_round_a_block():
+    # Meares Street in Victoria: it must not be pulled to the next crossing along Cook Street
+    cook = road([1, 2, 3, 4], [(0, -500), (0, 0), (0, 62), (0, 500)], 14, 35, kind="primary", name="Cook Street")
+    fort = road([5, 2, 6], [(-500, 0), (0, 0), (500, 0)], 11, 30, kind="secondary", name="Fort Street")
+    meares = road([7, 3, 8], [(-500, 62), (0, 62), (500, 62)], 7, 25, kind="residential", name="Meares Street")
+    soft = ribbons.soften([cook, fort, meares])
+    assert np.abs(np.vstack([r.points for r in soft if r.name == "Meares Street"])[:, 1] - 62).max() < 3
+
+
+def test_a_roundabout_still_becomes_one_junction():
+    angles = np.radians(np.arange(0, 361, 30))
+    ring = road([1, 11, 12, 2, 13, 14, 3, 15, 16, 4, 17, 18, 1], np.column_stack([25 * np.cos(angles), 25 * np.sin(angles)]), 8, 35,
+                kind="primary", name="Circle", round=True, oneway=True)
+    arms = [road([n, n + 20], [(25 * x, 25 * y), (500 * x, 500 * y)], 9, 35, kind="primary", name=name)
+            for n, x, y, name in ((1, 1, 0, "East"), (2, 0, 1, "Main"), (3, -1, 0, "East"), (4, 0, -1, "Main"))]
+    lines = lines_of([ring, *arms])
+    (meeting,) = meetings(lines).values()
+    assert len(lines) == 4 and len(meeting) == 4
+
+
+def test_roads_keep_clear_of_landmarks():
+    # A street that is wider here than in truth, with a house right beside it
+    street = road([1, 2], [(-400, 0), (400, 0)], 7, 35, kind="primary")
+    house = box(-15, 4, 15, 30)
+    assert reaches_into(house, ribbons.soften([street])) > 1
+    soft = ribbons.soften([street], landmarks=[house])
+    points = np.vstack([r.points for r in soft])
+    assert reaches_into(house, soft) < 0 and np.abs(points[:, 1]).max() < 6
+    assert np.abs(points[np.abs(points[:, 0]) > 200, 1]).max() < 0.5  # And nothing moves further away
+
+
+def test_a_loop_around_a_landmark_does_not_close_on_it():
+    # As around Gower Street United Church
+    corners = {1: (-30, -17), 2: (30, -17), 3: (0, 35)}
+    streets = [road([a, b], [corners[a], corners[b]], 7, 25, kind="secondary", name=f"Side {a}") for a, b in ((1, 2), (2, 3), (3, 1))]
+    streets += [road([n, n + 10], [(x, y), (x * 12, y * 12)], 7, 25, kind="secondary", name=f"Street {n}") for n, (x, y) in corners.items()]
+    church = box(-6, -6, 6, 6)
+    closed, soft = ribbons.soften(streets), ribbons.soften(streets, landmarks=[church])
+    assert len(closed) == 3 and reaches_into(church, closed) > 5
+    assert reaches_into(church, soft) < 0
+    ends = np.array([p for r in soft for p in (r.points[0], r.points[-1])])
+    assert all(np.hypot(*(ends - np.multiply(at, 12)).T).min() < 1 for at in corners.values())  # Every street still leads here
+
+
+def test_a_road_through_a_landmark_stays():
+    street = road([1, 2], [(-400, 0), (400, 0)], 7, 35, kind="primary")
+    gate = box(-10, -20, 10, 20)
+    with_gate, without = (ribbons.soften([street], landmarks=marks) for marks in ([gate], []))
+    assert np.allclose(with_gate[0].points, without[0].points)

@@ -17,11 +17,11 @@ HIDDEN = 1.0       # Metres at each edge
 EASE = 45.0        # Metres from a junction until a road is level from side to side
 
 
-def soften(roads, ground=None, progress=nothing):
+def soften(roads, ground=None, progress=nothing, landmarks=()):
     """Leaves out what is minor, turns tangles into plain junctions, and makes the rest wider and smoother.
 
-    `ground` gives the height of the land at points."""
-    net = Network([r for r in roads if wanted(r)], ground or (lambda p: np.zeros(len(p))), progress)
+    `ground` gives the height of the land at points. Roads keep clear of `landmarks`, which are outlines."""
+    net = Network([r for r in roads if wanted(r)], ground or (lambda p: np.zeros(len(p))), progress, landmarks)
     net.simplify()
     return net.smoothed()
 
